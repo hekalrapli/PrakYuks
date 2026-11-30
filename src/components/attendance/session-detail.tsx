@@ -1,7 +1,10 @@
 import { useRouter } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AsistenLeaveReviewPanel } from '@/components/leave/asisten-leave-review-panel';
+import { LeaveRequestModal } from '@/components/leave/leave-request-modal';
+import { LeaveStatusCard } from '@/components/leave/leave-status-card';
 import { AppButton } from '@/components/ui/app-button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
@@ -11,14 +14,10 @@ import { SegmentedControl, SegmentOption } from '@/components/ui/segmented-contr
 import { StatusBadge } from '@/components/ui/status-badge';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
-import { useLaboratories } from '@/hooks/use-laboratories';
-import { usePracticumParticipants } from '@/hooks/use-practicum-participants';
 import { useSessionAttendance } from '@/hooks/use-session-attendance';
 import { useSessionLeave } from '@/hooks/use-session-leave';
 import { useTheme } from '@/hooks/use-theme';
-import { buildRecapEntries, summarizeRecapEntries } from '@/lib/recap';
 import { formatTimestampToTime } from '@/services/attendanceService';
-import { findLaboratoryForSession } from '@/services/laboratoryService';
 import {
   closeSession,
   deleteSessionCascade,
@@ -27,11 +26,7 @@ import {
 } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session, SessionStatus, UserRole } from '@/types/attendance';
-import { AsistenLeaveReviewPanel } from '@/components/leave/asisten-leave-review-panel';
-import { LeaveRequestModal } from '@/components/leave/leave-request-modal';
-import { LeaveStatusCard } from '@/components/leave/leave-status-card';
 import { AttendanceSuccessPanel } from './attendance-success-panel';
-import { SessionRecapList } from './session-recap-list';
 
 interface SessionDetailProps {
   role: UserRole;
@@ -41,7 +36,7 @@ interface SessionDetailProps {
 }
 
 type SessionAction = 'open' | 'close';
-export type SessionTab = 'ringkasan' | 'kehadiran' | 'izin';
+export type SessionTab = 'ringkasan' | 'izin';
 
 export function SessionDetail({
   role,
@@ -105,63 +100,22 @@ export function SessionDetail({
     isAsisten,
   });
 
-  const {
-    laboratories,
-    loading: laboratoriesLoading,
-    error: laboratoriesError,
-    retry: retryLaboratories,
-  } = useLaboratories(canManage);
-
-  const {
-    participants,
-    loading: participantsLoading,
-    error: participantsError,
-    retry: retryParticipants,
-  } = usePracticumParticipants(practicum.studentIds, canManage);
-
-  const laboratory = useMemo(
-    () => (canManage ? findLaboratoryForSession(laboratories, session) : null),
-    [canManage, laboratories, session]
-  );
-
-  const recapEntries = useMemo(
-    () =>
-      buildRecapEntries(records, leaveRequests, {
-        participants,
-        studentIds: practicum.studentIds,
-        radiusMeter: laboratory?.radiusMeter,
-      }),
-    [records, leaveRequests, participants, practicum.studentIds, laboratory?.radiusMeter]
-  );
-
-  const recapSummary = useMemo(
-    () => summarizeRecapEntries(recapEntries),
-    [recapEntries]
-  );
-
   const pendingLeaveCount = leaveRequests.filter(
     (request) => request.status === 'pending'
   ).length;
+  const totalParticipants = practicum.studentIds?.length ?? 0;
 
-  const tabOptions: SegmentOption<SessionTab>[] = canManage
+  const tabOptions: SegmentOption<SessionTab>[] = isAsisten
     ? [
         { value: 'ringkasan', label: 'Ringkasan' },
-        { value: 'kehadiran', label: 'Kehadiran', count: recapSummary.inRadiusCount },
         { value: 'izin', label: 'Izin', count: pendingLeaveCount },
       ]
-    : isAsisten
-      ? [
-          { value: 'ringkasan', label: 'Ringkasan' },
-          { value: 'izin', label: 'Izin', count: pendingLeaveCount },
-        ]
-      : [
-          { value: 'ringkasan', label: 'Ringkasan' },
-          { value: 'izin', label: 'Izin', count: myLeaveRequest ? 1 : 0 },
-        ];
+    : [
+        { value: 'ringkasan', label: 'Ringkasan' },
+        { value: 'izin', label: 'Izin', count: myLeaveRequest ? 1 : 0 },
+      ];
 
-  // Jaga agar tab kehadiran (khusus asisten pengampu) tidak pernah aktif untuk selain pengampu.
-  const visibleTab: SessionTab =
-    !canManage && activeTab === 'kehadiran' ? 'ringkasan' : activeTab;
+  const visibleTab: SessionTab = activeTab;
 
   const handleConfirm = async () => {
     if (!pendingAction || savingRef.current) {
@@ -375,33 +329,6 @@ export function SessionDetail({
           </ScrollView>
         ) : null}
 
-        {visibleTab === 'kehadiran' && canManage ? (
-          <SessionRecapList
-            practicum={practicum}
-            session={session}
-            entries={recapEntries}
-            laboratory={laboratory}
-            loading={
-              attendanceLoading ||
-              leaveLoading ||
-              participantsLoading ||
-              laboratoriesLoading
-            }
-            error={
-              attendanceError ??
-              leaveError ??
-              participantsError ??
-              laboratoriesError
-            }
-            onRetry={() => {
-              retryAttendance();
-              retryLeave();
-              retryParticipants();
-              retryLaboratories();
-            }}
-          />
-        ) : null}
-
         {visibleTab === 'izin' ? (
           <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
             {leaveError ? <InlineError message={leaveError} onRetry={retryLeave} /> : null}
@@ -492,10 +419,14 @@ export function SessionDetail({
                   {canManage && session.status === 'open' ? (
                     <>
                       <AppButton
-                        label="Tampilkan QR Presensi"
+                        label={
+                          totalParticipants > 0
+                            ? `Kelola Presensi (${records.length}/${totalParticipants})`
+                            : 'Kelola Presensi'
+                        }
                         onPress={() =>
                           router.push({
-                            pathname: '/asisten/session/[sessionId]/qr',
+                            pathname: '/asisten/session/[sessionId]/recap',
                             params: {
                               sessionId: session.id,
                               practicumId: practicum.id,
@@ -539,6 +470,8 @@ export function SessionDetail({
 
                   {!attendanceLoading && attendanceRecord ? (
                     <AttendanceSuccessPanel
+                      lateMinutes={attendanceRecord.lateMinutes}
+                      method={attendanceRecord.verificationMethod}
                       recordedAt={formatTimestampToTime(attendanceRecord.recordedAt)}
                     />
                   ) : null}
@@ -558,33 +491,18 @@ export function SessionDetail({
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
                   session.status === 'open' ? (
-                    <View style={styles.actionStack}>
-                      <AppButton
-                        label="Catat kehadiran"
-                        onPress={() =>
-                          router.push({
-                            pathname: '/praktikan/presence/[sessionId]',
-                            params: {
-                              sessionId: session.id,
-                              practicumId: practicum.id,
-                            },
-                          })
-                        }
-                      />
-                      <AppButton
-                        label="Pindai QR Presensi"
-                        variant="secondary"
-                        onPress={() =>
-                          router.push({
-                            pathname: '/praktikan/qr-scan/[sessionId]',
-                            params: {
-                              sessionId: session.id,
-                              practicumId: practicum.id,
-                            },
-                          })
-                        }
-                      />
-                    </View>
+                    <AppButton
+                      label="Buka Halaman Presensi"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/praktikan/presence/[sessionId]',
+                          params: {
+                            sessionId: session.id,
+                            practicumId: practicum.id,
+                          },
+                        })
+                      }
+                    />
                   ) : null}
 
                   {!attendanceLoading &&

@@ -18,6 +18,7 @@ import { TabScreen } from '@/components/ui/tab-screen';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
+import { isSessionActiveNow } from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum } from '@/types/attendance';
 
@@ -77,12 +78,14 @@ export default function AsistenSessionsRootScreen() {
         upcoming: 0,
         closed: 0,
       };
-      if (session.status === 'open') {
-        curr.open += 1;
-      } else if (session.status === 'upcoming') {
-        curr.upcoming += 1;
-      } else {
+      if (session.status === 'closed') {
         curr.closed += 1;
+      } else if (isSessionActiveNow(session)) {
+        if (session.status === 'open') {
+          curr.open += 1;
+        } else {
+          curr.upcoming += 1;
+        }
       }
       map.set(session.practicumId, curr);
     });

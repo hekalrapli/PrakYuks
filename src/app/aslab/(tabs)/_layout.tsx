@@ -16,6 +16,7 @@ export default function AslabTabsLayout() {
       }}>
       <Tabs.Screen name="index" options={{ title: 'Dashboard' }} />
       <Tabs.Screen name="labs" options={{ title: 'Kelola' }} />
+      <Tabs.Screen name="denda" options={{ title: 'Denda' }} />
       <Tabs.Screen name="maps" options={{ title: 'Peta' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
     </Tabs>

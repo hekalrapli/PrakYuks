@@ -20,7 +20,11 @@ import {
   type ScheduleRow,
   type ScheduleStatusFilter,
 } from '@/lib/schedule-organizer';
-import { formatTimestampDisplay, parseSessionDate } from '@/lib/session-date';
+import {
+  formatTimestampDisplay,
+  isSessionActiveNow,
+  parseSessionDate,
+} from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session } from '@/types/attendance';
 
@@ -77,8 +81,13 @@ export default function AsistenScheduleScreen() {
       return true;
     });
     return {
-      open: scoped.filter((row) => row.session.status === 'open').length,
-      upcoming: scoped.filter((row) => row.session.status === 'upcoming').length,
+      open: scoped.filter(
+        (row) => row.session.status === 'open' && isSessionActiveNow(row.session)
+      ).length,
+      upcoming: scoped.filter(
+        (row) =>
+          row.session.status === 'upcoming' && isSessionActiveNow(row.session)
+      ).length,
       closed: scoped.filter((row) => row.session.status === 'closed').length,
     };
   }, [rows, activePracticumId, selectedDateMs]);
@@ -239,6 +248,21 @@ export default function AsistenScheduleScreen() {
           description={`Terdapat ${organized.statusCounts.closed} sesi yang sudah ditutup. Anda dapat melihatnya pada tab Selesai.`}
           actionLabel={`Lihat sesi selesai (${organized.statusCounts.closed})`}
           onAction={() => setStatusFilter('closed')}
+        />
+      );
+    }
+
+    if (statusFilter === 'active' && organized.statusCounts.all > 0) {
+      return (
+        <EmptyState
+          title={
+            dateDisplay
+              ? `Tidak ada sesi aktif pada ${dateDisplay}`
+              : `Tidak ada sesi aktif${scopeSuffix}`
+          }
+          description={`Jadwal sebelumnya sudah melewati waktu saat ini. Anda masih dapat melihat ${organized.statusCounts.all} sesi di tab Semua.`}
+          actionLabel={`Lihat semua sesi (${organized.statusCounts.all})`}
+          onAction={() => setStatusFilter('all')}
         />
       );
     }

@@ -29,6 +29,7 @@ export function createApp() {
       ok: true,
       service: 'prakyuks-payment-backend',
       mode: env.midtransIsProduction ? 'production' : 'sandbox',
+      notifications: ['praktikan', 'aslab'],
       timestamp: new Date().toISOString(),
     });
   });

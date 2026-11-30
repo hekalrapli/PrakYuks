@@ -3,7 +3,6 @@ import { useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { PaymentQuickLinksCard } from '@/components/payments/praktikan-payment-card';
 import { AppButton } from '@/components/ui/app-button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { SurfaceGradient } from '@/components/ui/orange-gradient';
@@ -11,7 +10,6 @@ import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useLaboratories } from '@/hooks/use-laboratories';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
-import { usePraktikanFines } from '@/hooks/use-praktikan-fines';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/store/auth-context';
 import type { UserRole } from '@/types/attendance';
@@ -38,9 +36,6 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
   const { profile, logout } = useAuth();
   const { showToast } = useToast();
   const { practicums, loading, error } = usePracticumFeed(role, profile?.uid);
-  const { summary: fineSummary } = usePraktikanFines(
-    role === 'praktikan' ? profile?.uid : undefined
-  );
   const [confirmLogoutVisible, setConfirmLogoutVisible] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [showAllPracticums, setShowAllPracticums] = useState(false);
@@ -247,13 +242,6 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
       ) : null}
 
       {isAslab ? <AslabSummaryCard /> : null}
-
-      {role === 'praktikan' ? (
-        <PaymentQuickLinksCard
-          actionableCount={fineSummary.actionableCount}
-          totalOutstandingAmount={fineSummary.totalOutstandingAmount}
-        />
-      ) : null}
 
       <View style={styles.actions}>
         <AppButton

@@ -16,6 +16,7 @@ export default function AsistenTabsLayout() {
       }}>
       <Tabs.Screen name="index" options={{ title: 'Jadwal' }} />
       <Tabs.Screen name="manage" options={{ title: 'Sesi' }} />
+      <Tabs.Screen name="maps" options={{ title: 'Peta' }} />
       <Tabs.Screen name="history" options={{ title: 'Riwayat' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
     </Tabs>

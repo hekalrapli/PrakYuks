@@ -3,6 +3,7 @@ import type {
   AttendanceDoc,
   AttendanceVerificationMethod,
   LeaveRequest,
+  PunctualityStatus,
 } from '../types/attendance';
 import type { UserProfile } from '../types/auth';
 
@@ -11,6 +12,7 @@ export type RecapCategory = 'in_radius' | 'out_of_radius' | 'leave' | 'absent';
 export type RecapStatusLabel =
   | 'Dalam radius'
   | 'Verifikasi QR'
+  | 'Presensi manual'
   | 'Di luar radius'
   | 'Belum terverifikasi'
   | 'Izin'
@@ -25,6 +27,8 @@ export interface RecapEntry {
   statusLabel: RecapStatusLabel;
   timeDisplay: string;
   verificationMethod?: AttendanceVerificationMethod;
+  punctualityStatus?: PunctualityStatus;
+  lateMinutes?: number;
   distanceMeter?: number;
   isLocationVerified?: boolean;
   hasLocationData: boolean;
@@ -56,12 +60,26 @@ function classifyAttendance(
   radiusMeter?: number
 ): {
   category: 'in_radius' | 'out_of_radius';
-  statusLabel: 'Dalam radius' | 'Verifikasi QR' | 'Di luar radius' | 'Belum terverifikasi';
+  statusLabel:
+    | 'Dalam radius'
+    | 'Verifikasi QR'
+    | 'Presensi manual'
+    | 'Di luar radius'
+    | 'Belum terverifikasi';
   verificationMethod?: AttendanceVerificationMethod;
   distanceMeter?: number;
   isLocationVerified?: boolean;
   hasLocationData: boolean;
 } {
+  if (record.verificationMethod === 'manual') {
+    return {
+      category: 'in_radius',
+      statusLabel: 'Presensi manual',
+      verificationMethod: 'manual',
+      hasLocationData: false,
+    };
+  }
+
   if (record.verificationMethod === 'qr') {
     return {
       category: 'in_radius',
@@ -132,12 +150,14 @@ export function buildRecapEntries(
     map.set(record.praktikanId, {
       id: `attendance-${record.praktikanId}`,
       praktikanId: record.praktikanId,
-      name: record.praktikanName,
-      identifier: record.praktikanNim,
+      name: record.praktikanName.trim() || 'Praktikan',
+      identifier: record.praktikanNim.trim(),
       category: classification.category,
       statusLabel: classification.statusLabel,
       timeDisplay: formatTimestampToTime(record.recordedAt),
       verificationMethod: classification.verificationMethod,
+      punctualityStatus: record.punctualityStatus,
+      lateMinutes: record.lateMinutes,
       distanceMeter: classification.distanceMeter,
       isLocationVerified: classification.isLocationVerified,
       hasLocationData: classification.hasLocationData,
@@ -154,8 +174,8 @@ export function buildRecapEntries(
       map.set(request.praktikanId, {
         id: `leave-${request.praktikanId}`,
         praktikanId: request.praktikanId,
-        name: request.praktikanName,
-        identifier: request.praktikanNim,
+        name: request.praktikanName.trim() || 'Praktikan',
+        identifier: request.praktikanNim.trim(),
         category: 'leave',
         statusLabel: 'Izin',
         timeDisplay: formatTimestampToTime(request.decidedAt ?? request.createdAt),
@@ -171,8 +191,8 @@ export function buildRecapEntries(
     map.set(participant.uid, {
       id: `absent-${participant.uid}`,
       praktikanId: participant.uid,
-      name: participant.name,
-      identifier: participant.identifier,
+      name: participant.name.trim() || 'Praktikan',
+      identifier: participant.identifier.trim(),
       category: 'absent',
       statusLabel: 'Belum hadir',
       timeDisplay: '—',

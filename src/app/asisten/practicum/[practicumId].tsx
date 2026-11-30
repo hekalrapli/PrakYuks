@@ -16,7 +16,7 @@ import {
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumDetail } from '@/hooks/use-practicum-detail';
 import { useTheme } from '@/hooks/use-theme';
-import { compareSessions } from '@/lib/session-date';
+import { compareSessions, isSessionActiveNow } from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
 import type { SessionStatus } from '@/types/attendance';
 
@@ -80,9 +80,7 @@ export default function AsistenClassDetailScreen() {
       return sortedSessions;
     }
     if (sessionFilter === 'active') {
-      return sortedSessions.filter(
-        (s) => s.status === 'open' || s.status === 'upcoming'
-      );
+      return sortedSessions.filter((s) => isSessionActiveNow(s));
     }
     return sortedSessions.filter((s) => s.status === 'closed');
   }, [sortedSessions, sessionFilter]);
@@ -144,9 +142,7 @@ export default function AsistenClassDetailScreen() {
   }
 
   const studentIds = practicum.studentIds ?? [];
-  const activeCount = sessions.filter(
-    (s) => s.status === 'open' || s.status === 'upcoming'
-  ).length;
+  const activeCount = sessions.filter((s) => isSessionActiveNow(s)).length;
   const closedCount = sessions.filter((s) => s.status === 'closed').length;
 
   const tabOptions: SegmentOption<ClassTab>[] = [

@@ -30,7 +30,7 @@ export function UnpaidFineBanner({
     <Pressable
       accessibilityLabel={`Ada ${actionableCount} tagihan denda aktif sebesar ${formatRupiah(totalOutstandingAmount)}. Ketuk untuk membayar.`}
       accessibilityRole="button"
-      onPress={() => router.push('/praktikan/fines')}
+      onPress={() => router.navigate('/praktikan/denda')}
       style={({ pressed }) => [
         styles.banner,
         Shadow.soft,
@@ -90,7 +90,7 @@ export function PaymentQuickLinksCard({
 
       <Pressable
         accessibilityRole="button"
-        onPress={() => router.push('/praktikan/fines')}
+        onPress={() => router.navigate('/praktikan/denda')}
         style={({ pressed }) => [
           styles.linkRow,
           pressed && { opacity: 0.78 },

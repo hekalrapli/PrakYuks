@@ -145,6 +145,21 @@ export default function PraktikanScheduleScreen() {
       );
     }
 
+    if (statusFilter === 'active' && organized.statusCounts.all > 0) {
+      return (
+        <EmptyState
+          title={
+            dateDisplay
+              ? `Tidak ada sesi aktif pada ${dateDisplay}`
+              : `Tidak ada sesi aktif${scopeSuffix}`
+          }
+          description={`Jadwal sebelumnya sudah melewati waktu saat ini. Anda masih dapat melihat ${organized.statusCounts.all} sesi di tab Semua.`}
+          actionLabel={`Lihat semua sesi (${organized.statusCounts.all})`}
+          onAction={() => setStatusFilter('all')}
+        />
+      );
+    }
+
     if (statusFilter === 'closed' && organized.statusCounts.active > 0) {
       return (
         <EmptyState

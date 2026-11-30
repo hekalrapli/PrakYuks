@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -8,6 +8,8 @@ import {
   View,
 } from 'react-native';
 
+import { AppButton } from '@/components/ui/app-button';
+import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -33,6 +35,11 @@ interface SessionRecapListProps {
   error: string | null;
   onRetry: () => void;
   laboratory?: Laboratory | null;
+  /** Izinkan asisten menandai kehadiran peserta secara manual (ketika sesi sedang dibuka). */
+  canManualAttend?: boolean;
+  onManualAttend?: (entry: RecapEntry) => Promise<void>;
+  /** Pintasan tombol QR Presensi pada halaman khusus presensi asisten. */
+  onShowQr?: () => void;
 }
 
 const CATEGORY_TONES: Record<RecapCategory, StatusTone> = {
@@ -43,18 +50,28 @@ const CATEGORY_TONES: Record<RecapCategory, StatusTone> = {
 };
 
 function getEntryDetailText(item: RecapEntry): string {
+  const lateSuffix =
+    item.punctualityStatus === 'late' &&
+    typeof item.lateMinutes === 'number' &&
+    item.lateMinutes > 0
+      ? ` · Terlambat +${item.lateMinutes} mnt`
+      : '';
+
   switch (item.category) {
     case 'in_radius':
+      if (item.verificationMethod === 'manual') {
+        return `Hadir · Dicatat manual oleh asisten${lateSuffix}`;
+      }
       if (item.verificationMethod === 'qr') {
-        return 'Hadir · Verifikasi QR';
+        return `Hadir · Verifikasi QR${lateSuffix}`;
       }
       return typeof item.distanceMeter === 'number'
-        ? `Hadir · ${formatDistanceMeters(item.distanceMeter)} dari titik lab`
-        : 'Hadir · Lokasi terverifikasi';
+        ? `Hadir · ${formatDistanceMeters(item.distanceMeter)} dari titik lab${lateSuffix}`
+        : `Hadir · Lokasi terverifikasi${lateSuffix}`;
     case 'out_of_radius':
       return typeof item.distanceMeter === 'number'
-        ? `Di luar radius · ${formatDistanceMeters(item.distanceMeter)} dari titik lab`
-        : 'Lokasi belum terverifikasi';
+        ? `Di luar radius · ${formatDistanceMeters(item.distanceMeter)} dari titik lab${lateSuffix}`
+        : `Lokasi belum terverifikasi${lateSuffix}`;
     case 'leave':
       return 'Izin disetujui';
     case 'absent':
@@ -70,9 +87,15 @@ export function SessionRecapList({
   error,
   onRetry,
   laboratory,
+  canManualAttend = false,
+  onManualAttend,
+  onShowQr,
 }: SessionRecapListProps) {
   const theme = useTheme();
   const [selectedFilter, setSelectedFilter] = useState<RecapFilter>('all');
+  const [manualTarget, setManualTarget] = useState<RecapEntry | null>(null);
+  const [markingManual, setMarkingManual] = useState(false);
+  const manualBusyRef = useRef(false);
 
   const summary = useMemo(() => summarizeRecapEntries(entries), [entries]);
 
@@ -83,6 +106,22 @@ export function SessionRecapList({
         : entries.filter((entry) => entry.category === selectedFilter),
     [entries, selectedFilter]
   );
+
+  const handleConfirmManualAttend = async () => {
+    if (!manualTarget || !onManualAttend || manualBusyRef.current) {
+      return;
+    }
+
+    manualBusyRef.current = true;
+    setMarkingManual(true);
+    try {
+      await onManualAttend(manualTarget);
+      setManualTarget(null);
+    } finally {
+      manualBusyRef.current = false;
+      setMarkingManual(false);
+    }
+  };
 
   if (loading) {
     return <LoadingState label="Memuat rekap kehadiran…" />;
@@ -99,7 +138,7 @@ export function SessionRecapList({
 
   const filterOptions: { value: RecapFilter; label: string; count: number }[] = [
     { value: 'all', label: 'Semua', count: summary.totalParticipants },
-    { value: 'in_radius', label: 'Dalam radius', count: summary.inRadiusCount },
+    { value: 'in_radius', label: 'Hadir', count: summary.inRadiusCount },
     { value: 'out_of_radius', label: 'Di luar radius', count: summary.outOfRadiusCount },
     { value: 'leave', label: 'Izin', count: summary.leaveCount },
     { value: 'absent', label: 'Belum hadir', count: summary.absentCount },
@@ -130,12 +169,18 @@ export function SessionRecapList({
           {session.date} · {session.startTime}–{session.endTime} · {practicum.className}
         </Text>
         <Text style={[styles.labMeta, { color: theme.textSecondary }]}>{labMetaText}</Text>
+
+        {onShowQr && session.status === 'open' ? (
+          <View style={styles.qrActionWrap}>
+            <AppButton label="Tampilkan QR Presensi" onPress={onShowQr} />
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.statGrid}>
         <View style={styles.statRow}>
           {renderSummaryTile(
-            'Dalam radius',
+            'Hadir',
             summary.inRadiusCount,
             theme.successSoft,
             theme.success
@@ -162,6 +207,11 @@ export function SessionRecapList({
         <Text style={[styles.count, { color: theme.textPrimary }]}>
           {summary.inRadiusCount} dari {summary.totalParticipants} peserta hadir terverifikasi
         </Text>
+        {canManualAttend && onManualAttend && summary.absentCount > 0 ? (
+          <Text style={[styles.manualHint, { color: theme.textSecondary }]}>
+            Ketuk &ldquo;Presensikan&rdquo; pada peserta yang belum hadir bila terkendala perangkat (mis. baterai habis).
+          </Text>
+        ) : null}
         {summary.outOfRadiusCount > 0 ? (
           <Text style={[styles.exclusionNote, { color: theme.error }]}>
             {summary.outOfRadiusCount} catatan di luar radius atau belum terverifikasi tidak
@@ -217,48 +267,92 @@ export function SessionRecapList({
     );
 
   return (
-    <FlatList
-      data={filteredEntries}
-      keyExtractor={(item) => item.id}
-      style={styles.list}
-      contentContainerStyle={styles.content}
-      ListHeaderComponent={renderHeader}
-      ListEmptyComponent={emptyState}
-      renderItem={({ item }) => {
-        const tone = CATEGORY_TONES[item.category];
-        const detailColor =
-          item.category === 'out_of_radius'
-            ? theme.error
-            : item.category === 'in_radius'
-              ? theme.success
-              : theme.textSecondary;
+    <>
+      <FlatList
+        data={filteredEntries}
+        keyExtractor={(item) => item.id}
+        style={styles.list}
+        contentContainerStyle={styles.content}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={emptyState}
+        renderItem={({ item }) => {
+          const tone = CATEGORY_TONES[item.category];
+          const detailColor =
+            item.category === 'out_of_radius'
+              ? theme.error
+              : item.category === 'in_radius'
+                ? theme.success
+                : theme.textSecondary;
+          const showManualButton =
+            canManualAttend && Boolean(onManualAttend) && item.category === 'absent';
 
-        return (
-          <View style={[styles.itemCard, Shadow.soft, { backgroundColor: theme.surface }]}>
-            <View style={styles.itemRow}>
-              <View style={styles.itemInfo}>
-                <Text style={[styles.itemName, { color: theme.textPrimary }]}>
-                  {item.name}
-                </Text>
-                <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
-                  {item.identifier || 'NIM belum tercatat'}
-                </Text>
-                <Text style={[styles.itemDetail, { color: detailColor }]}>
-                  {getEntryDetailText(item)}
-                </Text>
-              </View>
+          return (
+            <View style={[styles.itemCard, Shadow.soft, { backgroundColor: theme.surface }]}>
+              <View style={styles.itemRow}>
+                <View style={styles.itemInfo}>
+                  <Text style={[styles.itemName, { color: theme.textPrimary }]}>
+                    {item.name}
+                  </Text>
+                  <Text style={[styles.itemMeta, { color: theme.textSecondary }]}>
+                    {item.identifier || 'NIM belum tercatat'}
+                  </Text>
+                  <Text style={[styles.itemDetail, { color: detailColor }]}>
+                    {getEntryDetailText(item)}
+                  </Text>
+                </View>
 
-              <View style={styles.badgeContainer}>
-                <StatusDot label={item.statusLabel} tone={tone} />
-                <Text style={[styles.timeText, { color: theme.textSecondary }]}>
-                  {item.timeDisplay}
-                </Text>
+                <View style={styles.badgeContainer}>
+                  <StatusDot label={item.statusLabel} tone={tone} />
+                  {showManualButton ? (
+                    <Pressable
+                      accessibilityLabel={`Presensikan manual ${item.name}`}
+                      accessibilityRole="button"
+                      disabled={markingManual}
+                      onPress={() => setManualTarget(item)}
+                      style={({ pressed }) => [
+                        styles.manualBtn,
+                        {
+                          backgroundColor: pressed
+                            ? theme.primaryPressed
+                            : theme.primary,
+                          opacity: markingManual ? 0.6 : 1,
+                        },
+                      ]}>
+                      <Text style={[styles.manualBtnText, { color: theme.onPrimary }]}>
+                        Presensikan
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Text style={[styles.timeText, { color: theme.textSecondary }]}>
+                      {item.timeDisplay}
+                    </Text>
+                  )}
+                </View>
               </View>
             </View>
-          </View>
-        );
-      }}
-    />
+          );
+        }}
+      />
+
+      <ConfirmModal
+        visible={manualTarget !== null}
+        title="Catat kehadiran manual?"
+        message={
+          manualTarget
+            ? `Tandai ${manualTarget.name}${manualTarget.identifier ? ` (${manualTarget.identifier})` : ''} hadir secara manual untuk sesi ${practicum.name}?`
+            : ''
+        }
+        confirmLabel={markingManual ? 'Menyimpan…' : 'Catat hadir'}
+        onCancel={() => {
+          if (!markingManual) {
+            setManualTarget(null);
+          }
+        }}
+        onConfirm={() => {
+          void handleConfirmManualAttend();
+        }}
+      />
+    </>
   );
 }
 
@@ -287,6 +381,7 @@ const styles = StyleSheet.create({
   title: { ...Typography.cardTitle, flex: 1, minWidth: 0 },
   meta: { ...Typography.caption },
   labMeta: { ...Typography.caption, fontWeight: '600' },
+  qrActionWrap: { marginTop: Spacing.two },
   statGrid: {
     gap: Spacing.two,
   },
@@ -318,6 +413,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   exclusionNote: {
+    ...Typography.caption,
+  },
+  manualHint: {
     ...Typography.caption,
   },
   filterRow: {
@@ -356,5 +454,17 @@ const styles = StyleSheet.create({
   timeText: {
     ...Typography.caption,
     fontVariant: ['tabular-nums'],
+  },
+  manualBtn: {
+    minHeight: 34,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.two + 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  manualBtnText: {
+    ...Typography.caption,
+    fontWeight: '700',
   },
 });

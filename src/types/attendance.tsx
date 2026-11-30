@@ -5,7 +5,7 @@ export type UserRole = 'praktikan' | 'asisten' | 'aslab';
 export type SessionStatus = 'upcoming' | 'open' | 'closed';
 export type AttendanceStatus = 'present';
 export type PunctualityStatus = 'on_time' | 'late';
-export type AttendanceVerificationMethod = 'geofence' | 'qr';
+export type AttendanceVerificationMethod = 'geofence' | 'qr' | 'manual';
 export type LeaveStatus = 'pending' | 'approved' | 'rejected';
 export type FineStatus = 'unpaid' | 'pending' | 'success' | 'failed';
 export type PaymentTransactionStatus = 'pending' | 'success' | 'failed';
@@ -82,6 +82,8 @@ export interface AttendanceDoc {
   verificationMethod?: AttendanceVerificationMethod;
   /** Token QR tervalidasi (hanya terisi bila `verificationMethod === 'qr'`). */
   qrToken?: string;
+  /** UID asisten yang mencatat presensi manual (hanya terisi bila `verificationMethod === 'manual'`). */
+  recordedBy?: string;
   /** Jejak audit geofence; kosong untuk presensi lama atau verifikasi QR. */
   distanceMeter?: number;
   deviceLat?: number;

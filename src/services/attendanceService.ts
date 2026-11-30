@@ -3,12 +3,13 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
-  setDoc,
   serverTimestamp,
   collectionGroup,
   query,
   where,
+  writeBatch,
   Unsubscribe,
   Timestamp,
 } from 'firebase/firestore';
@@ -19,8 +20,23 @@ import {
   AttendanceQrVerification,
   AttendanceVerificationMethod,
   FirestoreTimestamp,
+  PunctualityStatus,
+  Session,
 } from '../types/attendance';
+import type { Laboratory } from '../types/location';
+import { calculateLateness, getDeterministicFineId } from '../lib/lateness';
 import { getHumanReadableErrorMessage } from './errorHandler';
+import { findLaboratoryForSession, mapLaboratory } from './laboratoryService';
+import { notifyFineCreated } from './pushDispatcher';
+
+export interface RecordAttendanceResult {
+  success: boolean;
+  recordedAtDisplay: string;
+  punctualityStatus: PunctualityStatus;
+  lateMinutes: number;
+  fineId?: string;
+  fineAmount?: number;
+}
 
 /**
  * Format server timestamp atau Date menjadi format HH:mm WIB
@@ -108,6 +124,146 @@ export function timestampToMillis(value: unknown): number {
   return 0;
 }
 
+function parseNonNegativeInt(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
+    return Math.trunc(raw);
+  }
+  return undefined;
+}
+
+function firstNonEmptyString(...values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return '';
+}
+
+interface SessionFinePolicy {
+  practicumName: string;
+  sessionDate: string;
+  startTime: string;
+  openedAt?: string | number | Date;
+  labId: string;
+  labName: string;
+  gracePeriodMinutes: number;
+  lateFineAmount: number;
+}
+
+/**
+ * Membaca jadwal sesi, praktikum, dan kebijakan laboratorium (toleransi
+ * keterlambatan & nominal denda). Kebijakan di `laboratorium/{labId}` selalu
+ * diutamakan; bila sesi lama hanya menyimpan nama ruang, sistem mencocokkannya
+ * ke dokumen laboratorium lalu jatuh ke pengaturan praktikum/bawaan.
+ */
+async function resolveSessionFinePolicy(
+  practicumId: string,
+  sessionId: string
+): Promise<SessionFinePolicy> {
+  const [sessionSnap, practicumSnap] = await Promise.all([
+    getDoc(doc(db, 'practicums', practicumId, 'sessions', sessionId)),
+    getDoc(doc(db, 'practicums', practicumId)),
+  ]);
+
+  if (!sessionSnap.exists()) {
+    throw new Error('Sesi praktikum tidak ditemukan.');
+  }
+
+  const sessionData = sessionSnap.data();
+  const practicumData = practicumSnap.exists() ? practicumSnap.data() : null;
+
+  const practicumName = firstNonEmptyString(practicumData?.name) || 'Praktikum';
+  const sessionDate = firstNonEmptyString(sessionData.date);
+  const startTime = firstNonEmptyString(sessionData.startTime);
+  const room = firstNonEmptyString(sessionData.room);
+  const openedAt =
+    typeof sessionData.openedAt === 'string' ||
+    typeof sessionData.openedAt === 'number' ||
+    sessionData.openedAt instanceof Date
+      ? sessionData.openedAt
+      : undefined;
+
+  let labId = firstNonEmptyString(
+    sessionData.labId,
+    sessionData.lab_id,
+    practicumData?.labId,
+    practicumData?.lab_id
+  );
+  let labName = room || 'Laboratorium';
+  let labGrace: number | undefined;
+  let labFine: number | undefined;
+
+  if (labId) {
+    try {
+      const labSnap = await getDoc(doc(db, 'laboratorium', labId));
+      if (labSnap.exists()) {
+        const labData = labSnap.data();
+        labName = firstNonEmptyString(labData.nama, labData.name, labName) || 'Laboratorium';
+        labGrace = parseNonNegativeInt(
+          labData.grace_period_minutes ?? labData.gracePeriodMinutes
+        );
+        labFine = parseNonNegativeInt(
+          labData.late_fine_amount ?? labData.lateFineAmount
+        );
+      }
+    } catch {
+      // Abaikan kegagalan baca lab; fallback ke pengaturan praktikum/bawaan.
+    }
+  } else if (room) {
+    try {
+      const labsSnap = await getDocs(collection(db, 'laboratorium'));
+      const labs: Laboratory[] = [];
+      labsSnap.forEach((docSnap) => {
+        const mapped = mapLaboratory(docSnap.id, docSnap.data());
+        if (mapped) {
+          labs.push(mapped);
+        }
+      });
+
+      const sessionObj: Session = {
+        id: sessionId,
+        practicumId,
+        date: sessionDate,
+        startTime,
+        endTime: firstNonEmptyString(sessionData.endTime),
+        room,
+        status:
+          sessionData.status === 'open' || sessionData.status === 'closed'
+            ? sessionData.status
+            : 'upcoming',
+      };
+      const matched = findLaboratoryForSession(labs, sessionObj);
+      if (matched) {
+        labId = matched.id;
+        labName = matched.name || labName;
+        labGrace = matched.gracePeriodMinutes;
+        labFine = matched.lateFineAmount;
+      }
+    } catch {
+      // Abaikan kegagalan pencocokan lab; fallback ke pengaturan praktikum/bawaan.
+    }
+  }
+
+  const practicumGrace = parseNonNegativeInt(
+    practicumData?.gracePeriodMinutes ?? practicumData?.grace_period_minutes
+  );
+  const practicumFine = parseNonNegativeInt(
+    practicumData?.lateFineAmount ?? practicumData?.late_fine_amount
+  );
+
+  return {
+    practicumName,
+    sessionDate,
+    startTime,
+    openedAt,
+    labId,
+    labName,
+    gracePeriodMinutes: labGrace ?? practicumGrace ?? 15,
+    lateFineAmount: labFine ?? practicumFine ?? 0,
+  };
+}
+
 function mapAttendanceDoc(
   id: string,
   data: Record<string, unknown>,
@@ -120,8 +276,17 @@ function mapAttendanceDoc(
   const verifiedRaw = data.is_location_verified ?? data.isLocationVerified;
   const methodRaw = data.verification_method ?? data.verificationMethod;
   const qrTokenRaw = data.qr_token ?? data.qrToken;
+  const recordedByRaw = data.recorded_by ?? data.recordedBy;
+  const punctualityRaw = data.punctualityStatus ?? data.punctuality_status;
+  const lateMinutesRaw = data.lateMinutes ?? data.late_minutes;
+  const punctualityStatus: PunctualityStatus | undefined =
+    punctualityRaw === 'on_time' || punctualityRaw === 'late'
+      ? punctualityRaw
+      : undefined;
   const verificationMethod: AttendanceVerificationMethod | undefined =
-    methodRaw === 'geofence' || methodRaw === 'qr' ? methodRaw : undefined;
+    methodRaw === 'geofence' || methodRaw === 'qr' || methodRaw === 'manual'
+      ? methodRaw
+      : undefined;
 
   return {
     id,
@@ -129,11 +294,14 @@ function mapAttendanceDoc(
     praktikanName: String(data.praktikanName ?? 'Praktikan'),
     praktikanNim: String(data.praktikanNim ?? ''),
     status: 'present',
+    punctualityStatus,
+    lateMinutes: typeof lateMinutesRaw === 'number' ? lateMinutesRaw : undefined,
     recordedAt: parseTimestampValue(data.recordedAt),
     sessionId,
     practicumId,
     verificationMethod,
     qrToken: typeof qrTokenRaw === 'string' ? qrTokenRaw : undefined,
+    recordedBy: typeof recordedByRaw === 'string' ? recordedByRaw : undefined,
     distanceMeter: typeof distanceRaw === 'number' ? distanceRaw : undefined,
     deviceLat: typeof latRaw === 'number' ? latRaw : undefined,
     deviceLng: typeof lngRaw === 'number' ? lngRaw : undefined,
@@ -142,16 +310,11 @@ function mapAttendanceDoc(
 }
 
 /**
- * FR-14: Presensi Terintegrasi
- * Menyimpan presensi di practicums/{pid}/sessions/{sid}/attendance/{uid}
- * ID dokumen = UID praktikan, mencegah duplikasi di level Firestore.
- *
- * FR-P1-02: bila `geofence` dikirim, jarak dan koordinat perangkat ikut
- * disimpan sebagai jejak audit. Perhitungan radius dilakukan di klien
- * (Haversine) dan tidak dapat diverifikasi ulang oleh Security Rules.
- *
- * FR-P1-05: bila `qrVerification` dikirim, `verification_method: 'qr'` dan
- * `qr_token` divalidasi langsung oleh Security Rules terhadap `qr_token/current`.
+ * FR-14 & FR-S4-P2-03: Presensi Terintegrasi dengan perhitungan keterlambatan
+ * otomatis & penerbitan tagihan denda atomik.
+ * Menyimpan presensi di `practicums/{pid}/sessions/{sid}/attendance/{uid}`
+ * serta (bila terlambat dan nominal denda > 0) menerbitkan tepat satu tagihan
+ * di `fines/{sessionId}_{praktikanId}` dan mengirim push notification.
  */
 export async function recordAttendance(params: {
   practicumId: string;
@@ -161,7 +324,7 @@ export async function recordAttendance(params: {
   praktikanNim: string;
   geofence?: AttendanceGeofence;
   qrVerification?: AttendanceQrVerification;
-}): Promise<{ success: boolean; recordedAtDisplay: string }> {
+}): Promise<RecordAttendanceResult> {
   const {
     practicumId,
     sessionId,
@@ -187,13 +350,27 @@ export async function recordAttendance(params: {
       throw new Error('Kehadiran sudah dicatat sebelumnya untuk sesi ini.');
     }
 
-    // 3. Simpan dokumen presensi
+    // 3. Ambil kebijakan toleransi keterlambatan & nominal denda sesi/lab
+    const policy = await resolveSessionFinePolicy(practicumId, sessionId);
     const now = new Date();
+    const lateness = calculateLateness({
+      sessionDate: policy.sessionDate,
+      startTime: policy.startTime,
+      recordedAt: now,
+      gracePeriodMinutes: policy.gracePeriodMinutes,
+      openedAt: policy.openedAt,
+    });
+
+    // 4. Simpan dokumen presensi + tagihan denda (jika terlambat) secara atomik
+    const cleanName = praktikanName.trim() || 'Praktikan';
+    const cleanNim = praktikanNim.trim();
     const payload: Record<string, unknown> = {
       praktikanId,
-      praktikanName,
-      praktikanNim,
+      praktikanName: cleanName,
+      praktikanNim: cleanNim,
       status: 'present',
+      punctualityStatus: lateness.punctualityStatus,
+      lateMinutes: lateness.lateMinutes,
       recordedAt: serverTimestamp(),
     };
 
@@ -207,10 +384,58 @@ export async function recordAttendance(params: {
       payload.is_location_verified = geofence.isLocationVerified;
     }
 
-    await setDoc(attendanceDocRef, payload);
+    const batch = writeBatch(db);
+    batch.set(attendanceDocRef, payload);
+
+    const shouldCreateFine =
+      lateness.punctualityStatus === 'late' && policy.lateFineAmount > 0;
+    const fineId = shouldCreateFine
+      ? getDeterministicFineId(sessionId, praktikanId)
+      : undefined;
+
+    if (shouldCreateFine && fineId) {
+      const fineDocRef = doc(db, 'fines', fineId);
+      batch.set(fineDocRef, {
+        id: fineId,
+        praktikanId,
+        praktikanName: cleanName,
+        praktikanNim: cleanNim,
+        practicumId,
+        practicumName: policy.practicumName,
+        sessionId,
+        sessionDate: policy.sessionDate,
+        labId: policy.labId,
+        labName: policy.labName,
+        attendanceId: praktikanId,
+        lateMinutes: lateness.lateMinutes,
+        gracePeriodMinutes: lateness.gracePeriodMinutes,
+        amount: policy.lateFineAmount,
+        status: 'unpaid',
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    if (shouldCreateFine && fineId) {
+      void notifyFineCreated({
+        fineId,
+        praktikanId,
+        practicumName: policy.practicumName,
+        sessionDate: policy.sessionDate,
+        amount: policy.lateFineAmount,
+      }).catch(() => undefined);
+    }
 
     const displayTime = formatTimestampToTime(now);
-    return { success: true, recordedAtDisplay: displayTime };
+    return {
+      success: true,
+      recordedAtDisplay: displayTime,
+      punctualityStatus: lateness.punctualityStatus,
+      lateMinutes: lateness.lateMinutes,
+      fineId,
+      fineAmount: shouldCreateFine ? policy.lateFineAmount : undefined,
+    };
   } catch (error: any) {
     const code = typeof error?.code === 'string' ? error.code : '';
     const msg = typeof error?.message === 'string' ? error.message : '';
@@ -224,6 +449,145 @@ export async function recordAttendance(params: {
     }
     const message = getHumanReadableErrorMessage(error);
     throw new Error(message);
+  }
+}
+
+/**
+ * Presensi manual oleh Asprak pengampu (mis. saat HP praktikan habis baterai
+ * atau mengalami kendala perangkat). Turut menghitung status keterlambatan,
+ * menerbitkan tagihan denda atomik bila melewati batas toleransi, serta
+ * mengirim notifikasi push denda ke perangkat praktikan.
+ */
+export async function recordManualAttendanceByAsprak(params: {
+  practicumId: string;
+  sessionId: string;
+  praktikanId: string;
+  praktikanName: string;
+  praktikanNim: string;
+  assistantId: string;
+}): Promise<RecordAttendanceResult> {
+  const {
+    practicumId,
+    sessionId,
+    praktikanId,
+    praktikanName,
+    praktikanNim,
+    assistantId,
+  } = params;
+
+  try {
+    const leaveDocRef = doc(
+      db,
+      'practicums',
+      practicumId,
+      'sessions',
+      sessionId,
+      'leaveRequests',
+      praktikanId
+    );
+    const leaveSnap = await getDoc(leaveDocRef);
+    if (leaveSnap.exists() && leaveSnap.data()?.status === 'approved') {
+      throw new Error(
+        'Praktikan ini sudah memiliki izin yang disetujui untuk sesi ini.'
+      );
+    }
+
+    const attendanceDocRef = doc(
+      db,
+      'practicums',
+      practicumId,
+      'sessions',
+      sessionId,
+      'attendance',
+      praktikanId
+    );
+    const existingSnap = await getDoc(attendanceDocRef);
+    if (existingSnap.exists()) {
+      throw new Error('Kehadiran praktikan ini sudah tercatat sebelumnya.');
+    }
+
+    const policy = await resolveSessionFinePolicy(practicumId, sessionId);
+    const now = new Date();
+    const lateness = calculateLateness({
+      sessionDate: policy.sessionDate,
+      startTime: policy.startTime,
+      recordedAt: now,
+      gracePeriodMinutes: policy.gracePeriodMinutes,
+      openedAt: policy.openedAt,
+    });
+
+    const cleanName = praktikanName.trim() || 'Praktikan';
+    const cleanNim = praktikanNim.trim();
+    const batch = writeBatch(db);
+    batch.set(attendanceDocRef, {
+      praktikanId,
+      praktikanName: cleanName,
+      praktikanNim: cleanNim,
+      status: 'present',
+      punctualityStatus: lateness.punctualityStatus,
+      lateMinutes: lateness.lateMinutes,
+      recordedAt: serverTimestamp(),
+      verification_method: 'manual',
+      recorded_by: assistantId,
+    });
+
+    const shouldCreateFine =
+      lateness.punctualityStatus === 'late' && policy.lateFineAmount > 0;
+    const fineId = shouldCreateFine
+      ? getDeterministicFineId(sessionId, praktikanId)
+      : undefined;
+
+    if (shouldCreateFine && fineId) {
+      const fineDocRef = doc(db, 'fines', fineId);
+      batch.set(fineDocRef, {
+        id: fineId,
+        praktikanId,
+        praktikanName: cleanName,
+        praktikanNim: cleanNim,
+        practicumId,
+        practicumName: policy.practicumName,
+        sessionId,
+        sessionDate: policy.sessionDate,
+        labId: policy.labId,
+        labName: policy.labName,
+        attendanceId: praktikanId,
+        lateMinutes: lateness.lateMinutes,
+        gracePeriodMinutes: lateness.gracePeriodMinutes,
+        amount: policy.lateFineAmount,
+        status: 'unpaid',
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    if (shouldCreateFine && fineId) {
+      void notifyFineCreated({
+        fineId,
+        praktikanId,
+        practicumName: policy.practicumName,
+        sessionDate: policy.sessionDate,
+        amount: policy.lateFineAmount,
+      }).catch(() => undefined);
+    }
+
+    return {
+      success: true,
+      recordedAtDisplay: formatTimestampToTime(now),
+      punctualityStatus: lateness.punctualityStatus,
+      lateMinutes: lateness.lateMinutes,
+      fineId,
+      fineAmount: shouldCreateFine ? policy.lateFineAmount : undefined,
+    };
+  } catch (error: any) {
+    const code = typeof error?.code === 'string' ? error.code : '';
+    const msg = typeof error?.message === 'string' ? error.message : '';
+    if (code.includes('permission-denied') || msg.includes('permission-denied')) {
+      throw new Error(
+        'Gagal mencatat presensi manual. Pastikan sesi berstatus Dibuka dan aturan Firestore terbaru sudah dipublikasikan.'
+      );
+    }
+    throw new Error(getHumanReadableErrorMessage(error));
   }
 }
 

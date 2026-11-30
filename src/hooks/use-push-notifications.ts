@@ -34,11 +34,16 @@ export type NotificationNavigationTarget =
     }
   | {
       kind: 'fines-list';
-      pathname: '/praktikan/fines';
+      pathname: '/praktikan/denda';
     }
   | {
       kind: 'payments-history';
       pathname: '/praktikan/payments';
+    }
+  | {
+      kind: 'aslab-fines';
+      pathname: '/aslab/denda';
+      params?: { tab: 'fines' | 'payments' };
     }
   | {
       kind: 'home';
@@ -85,6 +90,20 @@ export function resolveNotificationNavigation(
   role: UserRole
 ): NotificationNavigationTarget {
   if (role === 'aslab') {
+    if (target.type === 'payment_success' || target.type === 'payment_failed') {
+      return {
+        kind: 'aslab-fines',
+        pathname: '/aslab/denda',
+        params: { tab: 'payments' },
+      };
+    }
+    if (target.type === 'fine_created') {
+      return {
+        kind: 'aslab-fines',
+        pathname: '/aslab/denda',
+        params: { tab: 'fines' },
+      };
+    }
     return { kind: 'home', pathname: '/aslab' };
   }
 
@@ -99,7 +118,7 @@ export function resolveNotificationNavigation(
           params: { fineId },
         };
       }
-      return { kind: 'fines-list', pathname: '/praktikan/fines' };
+      return { kind: 'fines-list', pathname: '/praktikan/denda' };
     }
     if (target.type === 'payment_success') {
       return { kind: 'payments-history', pathname: '/praktikan/payments' };
@@ -195,6 +214,11 @@ export function useNotificationObserver(): void {
           destination.kind === 'payments-history'
         ) {
           router.push(destination.pathname);
+        } else if (destination.kind === 'aslab-fines') {
+          router.replace({
+            pathname: destination.pathname,
+            params: destination.params,
+          });
         } else if (destination.kind === 'history') {
           router.replace({
             pathname: destination.pathname,

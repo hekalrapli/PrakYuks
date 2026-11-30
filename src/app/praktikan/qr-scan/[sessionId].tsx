@@ -29,6 +29,7 @@ import { useSessionLeave } from '@/hooks/use-session-leave';
 import { useTheme } from '@/hooks/use-theme';
 import { parseQrPresencePayload } from '@/lib/qr-presence';
 import { formatTimestampToTime } from '@/services/attendanceService';
+import { formatRupiah } from '@/services/labService';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session } from '@/types/attendance';
 import type { UserProfile } from '@/types/auth';
@@ -227,7 +228,11 @@ function PraktikanQrScanner({
       });
 
       showToast(
-        `Kehadiran berhasil dicatat pada pukul ${recorded.recordedAtDisplay}`,
+        recorded.fineAmount && recorded.fineAmount > 0
+          ? `Kehadiran dicatat (${recorded.recordedAtDisplay} WIB · terlambat +${recorded.lateMinutes} mnt). Tagihan denda ${formatRupiah(recorded.fineAmount)} diterbitkan.`
+          : recorded.punctualityStatus === 'late' && recorded.lateMinutes > 0
+            ? `Kehadiran dicatat pada pukul ${recorded.recordedAtDisplay} WIB (terlambat +${recorded.lateMinutes} mnt)`
+            : `Kehadiran berhasil dicatat pada pukul ${recorded.recordedAtDisplay}`,
         'success'
       );
       navigateBackToSession();
@@ -272,6 +277,8 @@ function PraktikanQrScanner({
       <View style={[styles.sheet, { backgroundColor: theme.background }]}>
         <ScrollView contentContainerStyle={styles.content}>
           <AttendanceSuccessPanel
+            lateMinutes={myRecord.lateMinutes}
+            method={myRecord.verificationMethod}
             recordedAt={formatTimestampToTime(myRecord.recordedAt)}
           />
           <Text style={[styles.helperText, { color: theme.textSecondary }]}>

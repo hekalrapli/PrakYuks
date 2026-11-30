@@ -5,6 +5,7 @@ import {
   getRelativeDateLabel,
   getSessionDateGroupKey,
   getStartOfDayTimestamp,
+  isSessionActiveNow,
   parseSessionDate,
   parseSessionTimeMinutes,
 } from './session-date';
@@ -62,9 +63,13 @@ const INDICATOR_PRIORITY: Record<ScheduleDateIndicator, number> = {
   closed: 1,
 };
 
-function matchesStatusFilter(session: Session, filter: ScheduleStatusFilter): boolean {
+function matchesStatusFilter(
+  session: Session,
+  filter: ScheduleStatusFilter,
+  now: Date
+): boolean {
   if (filter === 'active') {
-    return session.status === 'open' || session.status === 'upcoming';
+    return isSessionActiveNow(session, now);
   }
   if (filter === 'closed') {
     return session.status === 'closed';
@@ -108,51 +113,28 @@ function compareByProximityToNow(a: ScheduleRow, b: ScheduleRow, nowMs: number):
 }
 
 /**
- * Memilih satu kartu sorotan utama:
- * 1. Prioritas utama: sesi yang sedang berlangsung (`open`), paling dekat dengan waktu sekarang.
- * 2. Fallback: sesi mendatang (`upcoming`) terdekat sejak hari ini ke depan; bila semua
- *    sesi `upcoming` bertanggal lampau, ambil yang paling baru (paling dekat dengan hari ini).
+ * Memilih satu kartu sorotan utama (hanya dari sesi yang benar-benar masih aktif):
+ * 1. Prioritas utama: sesi yang sedang berlangsung (`open`) hari ini/mendatang, paling dekat dengan sekarang.
+ * 2. Fallback: sesi mendatang (`upcoming`) terdekat yang belum melewati waktu sekarang.
  */
 export function pickHighlightRow(
   rows: ScheduleRow[],
   now = new Date()
 ): ScheduleRow | null {
   const nowMs = now.getTime();
-  const todayMidnight = getStartOfDayTimestamp(now);
+  const activeRows = rows.filter((row) => isSessionActiveNow(row.session, now));
 
-  const openRows = rows.filter((row) => row.session.status === 'open');
+  const openRows = activeRows.filter((row) => row.session.status === 'open');
   if (openRows.length > 0) {
     return [...openRows].sort((a, b) => compareByProximityToNow(a, b, nowMs))[0];
   }
 
-  const upcomingRows = rows.filter((row) => row.session.status === 'upcoming');
+  const upcomingRows = activeRows.filter((row) => row.session.status === 'upcoming');
   if (upcomingRows.length === 0) {
     return null;
   }
 
-  const todayOrFuture = upcomingRows.filter((row) => {
-    const parsed = parseSessionDate(row.session.date);
-    return Number.isFinite(parsed) && parsed >= todayMidnight;
-  });
-
-  if (todayOrFuture.length > 0) {
-    return [...todayOrFuture].sort((a, b) => compareSessions(a.session, b.session))[0];
-  }
-
-  return [...upcomingRows].sort((a, b) => {
-    const dateA = parseSessionDate(a.session.date);
-    const dateB = parseSessionDate(b.session.date);
-    const finiteA = Number.isFinite(dateA);
-    const finiteB = Number.isFinite(dateB);
-
-    if (finiteA && finiteB && dateA !== dateB) {
-      return dateB - dateA;
-    }
-    if (finiteA !== finiteB) {
-      return finiteA ? -1 : 1;
-    }
-    return compareSessions(a.session, b.session);
-  })[0];
+  return [...upcomingRows].sort((a, b) => compareSessions(a.session, b.session))[0];
 }
 
 function formatPracticumShortLabel(
@@ -173,12 +155,13 @@ function buildPracticumOptions(
   practicums: Practicum[],
   rows: ScheduleRow[],
   statusFilter: ScheduleStatusFilter,
-  selectedDateMs: number | null
+  selectedDateMs: number | null,
+  now: Date
 ): SchedulePracticumOption[] {
   const counts = new Map<string, number>();
   rows.forEach((row) => {
     if (
-      matchesStatusFilter(row.session, statusFilter) &&
+      matchesStatusFilter(row.session, statusFilter, now) &&
       matchesDateFilter(row.session, selectedDateMs)
     ) {
       counts.set(row.practicum.id, (counts.get(row.practicum.id) ?? 0) + 1);
@@ -211,7 +194,8 @@ function buildPracticumOptions(
 }
 
 function buildDateIndicators(
-  rows: ScheduleRow[]
+  rows: ScheduleRow[],
+  now: Date
 ): Record<number, ScheduleDateIndicator> {
   const indicators: Record<number, ScheduleDateIndicator> = {};
 
@@ -221,7 +205,9 @@ function buildDateIndicators(
       return;
     }
 
-    const candidate: ScheduleDateIndicator = row.session.status;
+    const candidate: ScheduleDateIndicator = isSessionActiveNow(row.session, now)
+      ? row.session.status
+      : 'closed';
     const existing = indicators[midnight];
     if (!existing || INDICATOR_PRIORITY[candidate] > INDICATOR_PRIORITY[existing]) {
       indicators[midnight] = candidate;
@@ -393,21 +379,22 @@ export function organizeSchedule(params: {
     practicums,
     rows,
     statusFilter,
-    selectedDateMs
+    selectedDateMs,
+    now
   );
 
   const practicumScopedRows = selectedPracticumId
     ? rows.filter((row) => row.practicum.id === selectedPracticumId)
     : rows;
 
-  const dateIndicators = buildDateIndicators(practicumScopedRows);
+  const dateIndicators = buildDateIndicators(practicumScopedRows, now);
 
   const dateAndPracticumRows = practicumScopedRows.filter((row) =>
     matchesDateFilter(row.session, selectedDateMs)
   );
 
-  const activeRows = dateAndPracticumRows.filter(
-    (row) => row.session.status === 'open' || row.session.status === 'upcoming'
+  const activeRows = dateAndPracticumRows.filter((row) =>
+    isSessionActiveNow(row.session, now)
   );
   const closedRows = dateAndPracticumRows.filter(
     (row) => row.session.status === 'closed'

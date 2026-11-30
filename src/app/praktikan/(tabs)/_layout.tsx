@@ -16,6 +16,7 @@ export default function PraktikanTabsLayout() {
       }}>
       <Tabs.Screen name="index" options={{ title: 'Jadwal' }} />
       <Tabs.Screen name="maps" options={{ title: 'Peta' }} />
+      <Tabs.Screen name="denda" options={{ title: 'Denda' }} />
       <Tabs.Screen name="history" options={{ title: 'Riwayat' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
     </Tabs>

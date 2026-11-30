@@ -263,3 +263,58 @@ export function subscribePraktikanPaymentTransactions(
     return () => {};
   }
 }
+
+/**
+ * Listener real-time seluruh tagihan denda keterlambatan untuk monitoring Aslab.
+ */
+export function subscribeAllFines(
+  onData: (fines: FineDoc[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  try {
+    return onSnapshot(
+      collection(db, 'fines'),
+      (snapshot) => {
+        const list = snapshot.docs
+          .map((docSnap) => mapFineDoc(docSnap.id, docSnap.data()))
+          .sort(
+            (a, b) =>
+              timestampToEpochMs(b.createdAt) - timestampToEpochMs(a.createdAt)
+          );
+        onData(list);
+      },
+      (error) => onError?.(getHumanReadableErrorMessage(error))
+    );
+  } catch (error) {
+    onError?.(getHumanReadableErrorMessage(error));
+    return () => {};
+  }
+}
+
+/**
+ * Listener real-time seluruh riwayat transaksi pembayaran denda untuk monitoring Aslab.
+ */
+export function subscribeAllPaymentTransactions(
+  onData: (transactions: PaymentTransactionDoc[]) => void,
+  onError?: (message: string) => void
+): Unsubscribe {
+  try {
+    return onSnapshot(
+      collection(db, 'paymentTransactions'),
+      (snapshot) => {
+        const list = snapshot.docs
+          .map((docSnap) => mapPaymentTransactionDoc(docSnap.id, docSnap.data()))
+          .sort(
+            (a, b) =>
+              timestampToEpochMs(b.paidAt ?? b.createdAt) -
+              timestampToEpochMs(a.paidAt ?? a.createdAt)
+          );
+        onData(list);
+      },
+      (error) => onError?.(getHumanReadableErrorMessage(error))
+    );
+  } catch (error) {
+    onError?.(getHumanReadableErrorMessage(error));
+    return () => {};
+  }
+}

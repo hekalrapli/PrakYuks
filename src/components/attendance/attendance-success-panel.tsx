@@ -2,17 +2,32 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import type { AttendanceVerificationMethod } from '@/types/attendance';
 
 interface AttendanceSuccessPanelProps {
   recordedAt: string;
+  method?: AttendanceVerificationMethod;
+  lateMinutes?: number;
 }
 
-export function AttendanceSuccessPanel({ recordedAt }: AttendanceSuccessPanelProps) {
+const METHOD_LABEL: Record<AttendanceVerificationMethod, string> = {
+  geofence: 'Verifikasi lokasi laboratorium',
+  qr: 'Pindai kode QR',
+  manual: 'Dicatat manual oleh asisten',
+};
+
+export function AttendanceSuccessPanel({
+  recordedAt,
+  method,
+  lateMinutes,
+}: AttendanceSuccessPanelProps) {
   const theme = useTheme();
+  const methodText = method ? METHOD_LABEL[method] : null;
+  const isLate = typeof lateMinutes === 'number' && lateMinutes > 0;
 
   return (
     <View
-      accessibilityLabel={`Kehadiran sudah dicatat pukul ${recordedAt}`}
+      accessibilityLabel={`Kehadiran sudah dicatat pukul ${recordedAt}${methodText ? `, ${methodText}` : ''}${isLate ? `, terlambat ${lateMinutes} menit` : ''}`}
       style={[styles.panel, { backgroundColor: theme.successSoft }]}>
       <View style={[styles.check, { backgroundColor: theme.success }]}>
         <Text style={[styles.checkLabel, { color: theme.background }]}>✓</Text>
@@ -21,7 +36,19 @@ export function AttendanceSuccessPanel({ recordedAt }: AttendanceSuccessPanelPro
         <Text style={[styles.title, { color: theme.success }]}>
           Kehadiran sudah dicatat
         </Text>
-        <Text style={[styles.time, { color: theme.textPrimary }]}>Pukul {recordedAt}</Text>
+        <Text style={[styles.time, { color: theme.textPrimary }]}>
+          Pukul {recordedAt} WIB
+        </Text>
+        {methodText ? (
+          <Text style={[styles.method, { color: theme.textSecondary }]}>
+            {methodText}
+          </Text>
+        ) : null}
+        {isLate ? (
+          <Text style={[styles.lateNote, { color: theme.warning }]}>
+            Tercatat terlambat +{lateMinutes} menit
+          </Text>
+        ) : null}
       </View>
     </View>
   );
@@ -49,5 +76,12 @@ const styles = StyleSheet.create({
   time: {
     ...Typography.bodyStrong,
     fontVariant: ['tabular-nums'],
+  },
+  method: {
+    ...Typography.caption,
+  },
+  lateNote: {
+    ...Typography.caption,
+    fontWeight: '600',
   },
 });

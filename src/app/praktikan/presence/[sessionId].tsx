@@ -1,5 +1,6 @@
 // src/app/praktikan/presence/[sessionId].tsx
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,6 +19,10 @@ import { DetailScreen } from '@/components/ui/detail-screen';
 import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
+import {
+  SegmentedControl,
+  type SegmentOption,
+} from '@/components/ui/segmented-control';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
@@ -28,6 +33,7 @@ import { useSessionDetail } from '@/hooks/use-session-detail';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDistanceMeters } from '@/lib/format-distance';
 import { formatTimestampToTime } from '@/services/attendanceService';
+import { formatRupiah } from '@/services/labService';
 import { findLaboratoryForSession } from '@/services/laboratoryService';
 import {
   distanceToLaboratory,
@@ -89,6 +95,15 @@ export default function PraktikanPresenceScreen() {
   });
 
   const [submitting, setSubmitting] = useState(false);
+  const [method, setMethod] = useState<'geofence' | 'qr'>('geofence');
+
+  const methodOptions = useMemo<SegmentOption<'geofence' | 'qr'>[]>(
+    () => [
+      { value: 'geofence', label: 'Lokasi (GPS)' },
+      { value: 'qr', label: 'Pindai QR' },
+    ],
+    []
+  );
 
   const laboratory = useMemo(
     () => (session ? findLaboratoryForSession(laboratories, session) : null),
@@ -114,7 +129,7 @@ export default function PraktikanPresenceScreen() {
   const locationBlocked = Boolean(issue) || permission !== 'granted';
 
   const renderFallback = () => (
-    <DetailScreen title="Presensi Lokasi">
+    <DetailScreen title="Presensi Sesi">
       <View style={styles.fallback}>
         <EmptyState
           title="Sesi tidak ditemukan"
@@ -132,7 +147,7 @@ export default function PraktikanPresenceScreen() {
 
   if (loading) {
     return (
-      <DetailScreen title="Presensi Lokasi">
+      <DetailScreen title="Presensi Sesi">
         <View style={styles.fallback}>
           <LoadingState label="Memuat sesi…" />
         </View>
@@ -142,7 +157,7 @@ export default function PraktikanPresenceScreen() {
 
   if (error) {
     return (
-      <DetailScreen title="Presensi Lokasi">
+      <DetailScreen title="Presensi Sesi">
         <View style={styles.fallback}>
           <ErrorState message={error} onRetry={retry} />
         </View>
@@ -212,7 +227,11 @@ export default function PraktikanPresenceScreen() {
       });
 
       showToast(
-        `Kehadiran berhasil dicatat pada pukul ${result.recordedAtDisplay}`,
+        result.fineAmount && result.fineAmount > 0
+          ? `Kehadiran dicatat (${result.recordedAtDisplay} WIB · terlambat +${result.lateMinutes} mnt). Tagihan denda ${formatRupiah(result.fineAmount)} diterbitkan.`
+          : result.punctualityStatus === 'late' && result.lateMinutes > 0
+            ? `Kehadiran dicatat pada pukul ${result.recordedAtDisplay} WIB (terlambat +${result.lateMinutes} mnt)`
+            : `Kehadiran berhasil dicatat pada pukul ${result.recordedAtDisplay}`,
         'success'
       );
       router.replace({
@@ -275,7 +294,7 @@ export default function PraktikanPresenceScreen() {
   const button = buttonState();
 
   return (
-    <DetailScreen title="Presensi Lokasi">
+    <DetailScreen title="Presensi Sesi">
       <DraggableDetailSheet enabled={!submitting}>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
           <View style={styles.summary}>
@@ -293,93 +312,154 @@ export default function PraktikanPresenceScreen() {
             </Text>
           </View>
 
-          <View
-            style={[styles.infoCard, Shadow.soft, { backgroundColor: theme.surface }]}>
-            <InfoRow label="Laboratorium" value={laboratory?.name ?? '—'} />
-            <InfoRow label="Gedung" value={laboratory?.building || '—'} />
-            <InfoRow label="Radius presensi" value={`${radiusMeters || '—'} m`} />
-            {myRecord ? (
-              <InfoRow
-                label="Dicatat pukul"
-                value={formatTimestampToTime(myRecord.recordedAt)}
-              />
-            ) : null}
-          </View>
-
-          {laboratory ? (
-            <PresenceDistanceCard
-              accuracyMeters={position?.accuracy ?? null}
-              distanceMeters={distanceMeters}
-              insideRadius={insideRadius}
-              loading={locationLoading || permissionBusy}
-              radiusMeters={radiusMeters}
+          {!myRecord ? (
+            <SegmentedControl<'geofence' | 'qr'>
+              onChange={setMethod}
+              options={methodOptions}
+              value={method}
             />
           ) : null}
 
-          {outOfRadiusBy > 0 ? (
-            <View
-              accessibilityRole="alert"
-              style={[styles.warning, { backgroundColor: theme.errorSoft }]}>
-              <Text style={[styles.warningTitle, { color: theme.error }]}>
-                Di luar jangkauan presensi
-              </Text>
-              <Text style={[styles.body, { color: theme.textSecondary }]}>
-                Anda berada {formatDistanceMeters(outOfRadiusBy)} di luar radius
-                laboratorium. Mendekat ke {laboratory?.name ?? 'laboratorium'} untuk
-                mengaktifkan tombol presensi.
-              </Text>
-            </View>
-          ) : null}
+          {method === 'geofence' || myRecord ? (
+            <>
+              <View
+                style={[styles.infoCard, Shadow.soft, { backgroundColor: theme.surface }]}>
+                <InfoRow label="Laboratorium" value={laboratory?.name ?? session.room} />
+                <InfoRow label="Gedung" value={laboratory?.building || '—'} />
+                <InfoRow
+                  label="Radius presensi"
+                  value={radiusMeters > 0 ? `${radiusMeters} m` : '—'}
+                />
+                {myRecord ? (
+                  <InfoRow
+                    label="Dicatat pukul"
+                    value={`${formatTimestampToTime(myRecord.recordedAt)} WIB`}
+                  />
+                ) : null}
+              </View>
 
-          {issue ? (
-            <LocationStatusPanel
-              busy={locationLoading || permissionBusy}
-              onOpenSettings={Platform.OS === 'web' ? undefined : openSettings}
-              onRetry={refresh}
-              state={issue}
-            />
-          ) : permission === 'undetermined' ? (
-            <LocationStatusPanel
-              busy={permissionBusy || locationLoading}
-              onRequestPermission={() => {
-                void requestPermission();
-              }}
-              state="undetermined"
-            />
-          ) : null}
-
-          {!laboratoriesLoading && !hasLaboratoryPoint ? (
-            <View
-              style={[styles.warning, { backgroundColor: theme.warningSoft }]}>
-              <Text style={[styles.warningTitle, { color: theme.warning }]}>
-                Titik laboratorium belum tersedia
-              </Text>
-              <Text style={[styles.body, { color: theme.textSecondary }]}>
-                {laboratoriesError
-                  ? 'Data laboratorium gagal dimuat. Periksa koneksi lalu coba lagi.'
-                  : `Sesi ini menggunakan ruang "${session.room}", tetapi belum ada laboratorium dengan koordinat dan radius yang cocok. Minta asisten mengatur data laboratorium.`}
-              </Text>
-              {laboratoriesError ? (
-                <AppButton
-                  label="Muat ulang laboratorium"
-                  onPress={retryLaboratories}
-                  variant="secondary"
+              {!myRecord && laboratory ? (
+                <PresenceDistanceCard
+                  accuracyMeters={position?.accuracy ?? null}
+                  distanceMeters={distanceMeters}
+                  insideRadius={insideRadius}
+                  loading={locationLoading || permissionBusy}
+                  radiusMeters={radiusMeters}
                 />
               ) : null}
-            </View>
-          ) : null}
 
-          <Text style={[styles.footnote, { color: theme.textTertiary }]}>
-            Presensi hanya dapat dilakukan satu kali per sesi dan divalidasi
-            terhadap radius laboratorium. Jarak dihitung di perangkat Anda.
-          </Text>
+              {!myRecord && outOfRadiusBy > 0 ? (
+                <View
+                  accessibilityRole="alert"
+                  style={[styles.warning, { backgroundColor: theme.errorSoft }]}>
+                  <Text style={[styles.warningTitle, { color: theme.error }]}>
+                    Di luar jangkauan presensi
+                  </Text>
+                  <Text style={[styles.body, { color: theme.textSecondary }]}>
+                    Anda berada {formatDistanceMeters(outOfRadiusBy)} di luar radius
+                    laboratorium. Mendekat ke {laboratory?.name ?? 'laboratorium'} atau
+                    gunakan tab Pindai QR.
+                  </Text>
+                </View>
+              ) : null}
+
+              {!myRecord && issue ? (
+                <LocationStatusPanel
+                  busy={locationLoading || permissionBusy}
+                  onOpenSettings={Platform.OS === 'web' ? undefined : openSettings}
+                  onRetry={refresh}
+                  state={issue}
+                />
+              ) : !myRecord && permission === 'undetermined' ? (
+                <LocationStatusPanel
+                  busy={permissionBusy || locationLoading}
+                  onRequestPermission={() => {
+                    void requestPermission();
+                  }}
+                  state="undetermined"
+                />
+              ) : null}
+
+              {!myRecord && !laboratoriesLoading && !hasLaboratoryPoint ? (
+                <View
+                  style={[styles.warning, { backgroundColor: theme.warningSoft }]}>
+                  <Text style={[styles.warningTitle, { color: theme.warning }]}>
+                    Titik laboratorium belum tersedia
+                  </Text>
+                  <Text style={[styles.body, { color: theme.textSecondary }]}>
+                    {laboratoriesError
+                      ? 'Data laboratorium gagal dimuat. Periksa koneksi lalu coba lagi.'
+                      : `Sesi ini berlangsung di "${session.room}" tanpa titik koordinat laboratorium. Gunakan tab Pindai QR atau minta asisten mencatat kehadiran secara manual.`}
+                  </Text>
+                  {laboratoriesError ? (
+                    <AppButton
+                      label="Muat ulang laboratorium"
+                      onPress={retryLaboratories}
+                      variant="secondary"
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+
+              <Text style={[styles.footnote, { color: theme.textTertiary }]}>
+                Presensi hanya dapat dilakukan satu kali per sesi dan divalidasi
+                terhadap radius laboratorium.
+              </Text>
+            </>
+          ) : (
+            <View
+              style={[
+                styles.qrCard,
+                Shadow.soft,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}>
+              <View
+                style={[styles.qrIconWrap, { backgroundColor: theme.primarySoft }]}>
+                <SymbolView
+                  name={{
+                    ios: 'qrcode.viewfinder',
+                    android: 'qr_code_scanner',
+                    web: 'qr_code_scanner',
+                  }}
+                  size={34}
+                  tintColor={theme.primary}
+                />
+              </View>
+              <Text style={[styles.qrTitle, { color: theme.textPrimary }]}>
+                Presensi dengan Kode QR
+              </Text>
+              <Text style={[styles.qrBody, { color: theme.textSecondary }]}>
+                Arahkan kamera ke kode QR dinamis yang ditampilkan asisten di ruang
+                praktikum. Kode QR diperbarui otomatis secara berkala.
+              </Text>
+            </View>
+          )}
         </ScrollView>
 
         <View style={[styles.footer, { borderTopColor: theme.border }]}>
           <View style={styles.footerContent}>
             {myRecord ? (
               <AttendanceSuccessPanel
+                lateMinutes={myRecord.lateMinutes}
+                method={myRecord.verificationMethod}
                 recordedAt={formatTimestampToTime(myRecord.recordedAt)}
+              />
+            ) : method === 'qr' ? (
+              <AppButton
+                disabled={session.status !== 'open'}
+                label={
+                  session.status === 'open'
+                    ? 'Buka Pemindai QR'
+                    : session.status === 'upcoming'
+                      ? 'Sesi belum dibuka'
+                      : 'Sesi telah ditutup'
+                }
+                onPress={() =>
+                  router.push({
+                    pathname: '/praktikan/qr-scan/[sessionId]',
+                    params: { sessionId: session.id, practicumId: practicum.id },
+                  })
+                }
               />
             ) : (
               <>
@@ -468,6 +548,29 @@ const styles = StyleSheet.create({
   warningTitle: { ...Typography.cardTitle },
   body: { ...Typography.body },
   footnote: { ...Typography.caption, textAlign: 'center' },
+  qrCard: {
+    borderRadius: Radius.card,
+    borderWidth: 1,
+    padding: Spacing.four,
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  qrIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: Radius.xl,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: Spacing.one,
+  },
+  qrTitle: {
+    ...Typography.sectionTitle,
+    textAlign: 'center',
+  },
+  qrBody: {
+    ...Typography.body,
+    textAlign: 'center',
+  },
   footer: {
     borderTopWidth: 1,
     padding: Spacing.three,

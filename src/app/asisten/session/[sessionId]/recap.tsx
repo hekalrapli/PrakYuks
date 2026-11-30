@@ -68,8 +68,11 @@ export default function AsistenRecapScreen() {
     return <Redirect href="/asisten" />;
   }
 
+  const screenTitle =
+    session.status === 'open' ? 'Kelola Presensi' : 'Rekap Kehadiran';
+
   return (
-    <DetailScreen title="Rekap Kehadiran">
+    <DetailScreen title={screenTitle}>
       <AttendanceRecap practicum={practicum} session={session} />
     </DetailScreen>
   );

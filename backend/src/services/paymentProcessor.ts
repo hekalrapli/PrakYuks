@@ -189,10 +189,13 @@ export async function applyVerifiedMidtransUpdate(params: {
 
   let notificationTarget: {
     praktikanId: string;
+    praktikanName: string;
+    practicumId: string;
+    practicumName: string;
+    labId: string;
     status: 'success' | 'failed';
     fineId: string;
     orderId: string;
-    practicumName: string;
     amount: number;
   } | null = null;
 
@@ -291,14 +294,26 @@ export async function applyVerifiedMidtransUpdate(params: {
     // Kirim push notification hanya sekali ketika transisi mencapai status final.
     if (statusChanged && (nextStatus === 'success' || nextStatus === 'failed')) {
       const praktikanId = String(txData.praktikanId ?? '');
-      const practicumName = String(txData.practicumName ?? 'Praktikum');
+      const praktikanName = String(
+        txData.praktikanName ?? fineData?.praktikanName ?? 'Praktikan'
+      );
+      const practicumId = String(
+        txData.practicumId ?? fineData?.practicumId ?? ''
+      );
+      const practicumName = String(
+        txData.practicumName ?? fineData?.practicumName ?? 'Praktikum'
+      );
+      const labId = String(fineData?.labId ?? '');
       if (praktikanId) {
         notificationTarget = {
           praktikanId,
+          praktikanName,
+          practicumId,
+          practicumName,
+          labId,
           status: nextStatus,
           fineId,
           orderId,
-          practicumName,
           amount: expectedAmount,
         };
       }

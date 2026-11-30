@@ -245,13 +245,19 @@ service cloud.firestore {
           allow read: if isPengampu(pid)
             || (isPraktikan() && request.auth.uid == uid);
 
-          allow create: if isPeserta(pid)
+          allow create: if (
+            isPeserta(pid)
             && request.auth.uid == uid
             && session(pid, sid).data.status == 'open'
-            && request.resource.data.keys().hasOnly(['praktikanId','praktikanName','praktikanNim','status','recordedAt','distance_meter','device_lat','device_lng','is_location_verified','verification_method','qr_token'])
+            && request.resource.data.keys().hasOnly(['praktikanId','praktikanName','praktikanNim','status','recordedAt','punctualityStatus','lateMinutes','distance_meter','device_lat','device_lng','is_location_verified','verification_method','qr_token'])
             && request.resource.data.praktikanId == uid
             && request.resource.data.status == 'present'
             && request.resource.data.recordedAt == request.time
+            && (!('punctualityStatus' in request.resource.data)
+              || request.resource.data.punctualityStatus in ['on_time', 'late'])
+            && (!('lateMinutes' in request.resource.data)
+              || (request.resource.data.lateMinutes is number
+                  && request.resource.data.lateMinutes >= 0))
             && (!('verification_method' in request.resource.data)
               || request.resource.data.verification_method in ['geofence', 'qr'])
             // FR-P1-02: jejak geofence opsional (presensi lama tetap sah),
@@ -280,7 +286,25 @@ service cloud.firestore {
                 && request.resource.data.verification_method == 'qr'
                 && 'qr_token' in request.resource.data
                 && isValidQrToken(pid, sid, request.resource.data.qr_token))
-            );
+            )
+          ) || (
+            // Presensi manual oleh Asprak pengampu (mis. HP praktikan habis baterai / kendala perangkat).
+            isPengampu(pid)
+            && uid in practicum(pid).data.studentIds
+            && session(pid, sid).data.status == 'open'
+            && request.resource.data.keys().hasAll(['praktikanId','praktikanName','praktikanNim','status','recordedAt','verification_method','recorded_by'])
+            && request.resource.data.keys().hasOnly(['praktikanId','praktikanName','praktikanNim','status','recordedAt','punctualityStatus','lateMinutes','verification_method','recorded_by'])
+            && request.resource.data.praktikanId == uid
+            && request.resource.data.status == 'present'
+            && request.resource.data.recordedAt == request.time
+            && (!('punctualityStatus' in request.resource.data)
+              || request.resource.data.punctualityStatus in ['on_time', 'late'])
+            && (!('lateMinutes' in request.resource.data)
+              || (request.resource.data.lateMinutes is number
+                  && request.resource.data.lateMinutes >= 0))
+            && request.resource.data.verification_method == 'manual'
+            && request.resource.data.recorded_by == request.auth.uid
+          );
 
           allow update, delete: if false;
         }
@@ -349,12 +373,24 @@ service cloud.firestore {
     // ID dokumen deterministik: "<sessionId>_<praktikanId>".
     // Client dilarang update/delete — status pembayaran hanya diperbarui oleh Backend Admin SDK.
     match /fines/{fineId} {
-      allow read: if isAslab()
+      allow get: if isAslab()
+        || isAsisten()
+        || (isPraktikan() && (resource == null || resource.data.praktikanId == request.auth.uid));
+
+      allow list: if isAslab()
         || isAsisten()
         || (isPraktikan() && resource.data.praktikanId == request.auth.uid);
 
-      allow create: if isPraktikan()
-        && request.auth.uid == request.resource.data.praktikanId
+      allow create: if (
+          (isPraktikan() && request.auth.uid == request.resource.data.praktikanId)
+          || (
+            isAsisten()
+            && request.resource.data.practicumId is string
+            && isPengampu(request.resource.data.practicumId)
+            && request.resource.data.praktikanId is string
+            && request.resource.data.praktikanId in practicum(request.resource.data.practicumId).data.studentIds
+          )
+        )
         && request.resource.data.status == 'unpaid'
         && request.resource.data.amount is number
         && request.resource.data.amount >= 0;

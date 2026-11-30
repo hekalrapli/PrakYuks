@@ -256,3 +256,65 @@ export function compareSessions(a: Session, b: Session): number {
 
   return a.id.localeCompare(b.id);
 }
+
+/**
+ * Mengembalikan true bila jadwal sesi sudah melewati waktu saat ini:
+ * - Tanggal sesi lebih awal dari hari ini (`date < todayMidnight`), ATAU
+ * - Tanggal sesi hari ini dan jam selesai (atau jam mulai bila jam selesai tak valid)
+ *   sudah terlewat dari waktu sekarang (`now > endTimestamp`).
+ * Tanggal yang tidak bisa diparse tidak dianggap lewat agar tidak hilang tak terduga.
+ */
+export function isSessionPast(session: Session, now = new Date()): boolean {
+  const midnight = parseSessionDate(session.date);
+  if (!Number.isFinite(midnight)) {
+    return false;
+  }
+
+  const todayMidnight = getStartOfDayTimestamp(now);
+  if (midnight < todayMidnight) {
+    return true;
+  }
+  if (midnight > todayMidnight) {
+    return false;
+  }
+
+  const endMinutes = parseSessionTimeMinutes(session.endTime);
+  const referenceMinutes = Number.isFinite(endMinutes)
+    ? endMinutes
+    : parseSessionTimeMinutes(session.startTime);
+  if (!Number.isFinite(referenceMinutes)) {
+    return false;
+  }
+
+  return now.getTime() > midnight + referenceMinutes * 60_000;
+}
+
+/**
+ * Menentukan apakah sesi layak tampil pada filter "Aktif":
+ * - `closed`: tidak pernah aktif.
+ * - `upcoming`: aktif hanya bila waktu selesainya belum melewati waktu sekarang.
+ * - `open`: aktif bila tanggalnya hari ini atau mendatang (tetap muncul meski
+ *   jam selesai hari ini baru lewat saat sesi masih dibuka/lembur), tetapi tidak
+ *   lagi tampil di filter "Aktif" jika tanggalnya sudah lewat hari (tetap tersedia di "Semua").
+ */
+export function isSessionActiveNow(session: Session, now = new Date()): boolean {
+  if (session.status === 'closed') {
+    return false;
+  }
+
+  const midnight = parseSessionDate(session.date);
+  if (!Number.isFinite(midnight)) {
+    return true;
+  }
+
+  const todayMidnight = getStartOfDayTimestamp(now);
+  if (midnight < todayMidnight) {
+    return false;
+  }
+
+  if (session.status === 'open') {
+    return true;
+  }
+
+  return !isSessionPast(session, now);
+}

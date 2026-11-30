@@ -17,6 +17,7 @@ const ICONS: Record<string, SymbolViewProps['name']> = {
   labs: { ios: 'building.2', android: 'science', web: 'science' },
   manage: { ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' },
   maps: { ios: 'map', android: 'map', web: 'map' },
+  denda: { ios: 'creditcard', android: 'receipt_long', web: 'receipt_long' },
   history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
   profile: { ios: 'person.crop.circle', android: 'person', web: 'person' },
 };

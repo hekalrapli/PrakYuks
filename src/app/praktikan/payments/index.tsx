@@ -114,7 +114,7 @@ export default function PraktikanPaymentHistoryScreen() {
                   title="Belum ada riwayat pembayaran"
                   description="Seluruh transaksi pembayaran denda melalui Midtrans Sandbox akan tersimpan di sini secara permanen."
                   actionLabel="Lihat tagihan denda"
-                  onAction={() => router.push('/praktikan/fines')}
+                  onAction={() => router.navigate('/praktikan/denda')}
                 />
               ) : (
                 <EmptyState
