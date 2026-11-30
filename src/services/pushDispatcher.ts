@@ -13,6 +13,7 @@ export const EXPO_PUSH_MAX_BATCH_SIZE = 100;
 export const EXPO_PUSH_TIMEOUT_MS = 10_000;
 
 export type PushEventType =
+  | 'session_created'
   | 'session_opened'
   | 'schedule_modified'
   | 'leave_decision'
@@ -312,6 +313,80 @@ async function resolveSessionLocationLabel(
   }
 
   return 'Laboratorium';
+}
+
+/**
+ * Event: Jadwal Sesi Baru Ditambahkan (`session_created`).
+ * Penerima: seluruh praktikan peserta (`studentIds`) dan asisten pengampu (`assistantId`),
+ * mengecualikan UID pemicu agar tidak mengirim notifikasi ke dirinya sendiri.
+ */
+export async function notifySessionCreated(params: {
+  practicumId: string;
+  sessionId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  room: string;
+  triggeredByUid?: string;
+}): Promise<void> {
+  try {
+    const practicumSnap = await getDoc(doc(db, 'practicums', params.practicumId));
+    if (!practicumSnap.exists()) {
+      return;
+    }
+
+    const practicumData = practicumSnap.data();
+    const practicumName =
+      typeof practicumData.name === 'string' && practicumData.name.trim()
+        ? practicumData.name.trim()
+        : 'Praktikum';
+    const studentIds = Array.isArray(practicumData.studentIds)
+      ? practicumData.studentIds.filter(
+          (uid: unknown): uid is string => typeof uid === 'string'
+        )
+      : [];
+    const assistantId =
+      typeof practicumData.assistantId === 'string'
+        ? practicumData.assistantId
+        : '';
+
+    const recipients = [
+      ...studentIds,
+      ...(assistantId && assistantId !== params.triggeredByUid
+        ? [assistantId]
+        : []),
+    ];
+
+    if (recipients.length === 0) {
+      return;
+    }
+
+    const dateLabel = params.date.trim();
+    const timeLabel =
+      params.startTime.trim() && params.endTime.trim()
+        ? ` (${params.startTime.trim()}–${params.endTime.trim()} WIB)`
+        : '';
+    const roomLabel = params.room.trim() ? ` di ${params.room.trim()}` : '';
+    const scheduleDetail = dateLabel
+      ? ` pada ${dateLabel}${timeLabel}${roomLabel}`
+      : `${timeLabel}${roomLabel}`;
+
+    await dispatchExpoPushNotifications({
+      recipientUids: recipients,
+      title: 'Jadwal Sesi Praktikum Baru',
+      body: `Sesi baru ${practicumName} telah dijadwalkan${scheduleDetail}.`,
+      data: {
+        type: 'session_created',
+        practicumId: params.practicumId,
+        sessionId: params.sessionId,
+      },
+    });
+  } catch (error) {
+    console.warn(
+      '[PushDispatcher] Gagal memproses notifikasi session_created:',
+      error instanceof Error ? error.message : error
+    );
+  }
 }
 
 /**

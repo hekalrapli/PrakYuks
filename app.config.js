@@ -2,17 +2,11 @@
 /**
  * Konfigurasi dinamis Expo.
  *
- * `app.json` tidak dapat membaca environment variable, sedangkan Google Maps
- * API key harus berasal dari `.env` (jangan di-commit). File ini meneruskan
- * seluruh konfigurasi statis dari `app.json` lalu menambahkan plugin
- * `react-native-maps` hanya bila key tersedia, sehingga build tanpa key tetap
- * berjalan (peta Android kosong, fitur lain normal).
- *
- * Variabel yang dibaca: `GOOGLE_MAPS_API_KEY` (disarankan) atau
- * `EXPO_PUBLIC_GOOGLE_MAPS_API_KEY`.
+ * Meneruskan seluruh konfigurasi statis dari `app.json`, menyuntikkan
+ * `google-services.json` dari EAS secret `GOOGLE_SERVICES_JSON` (fallback ke
+ * `./google-services.json` saat lokal), dan mendaftarkan plugin `expo-notifications`.
+ * Peta aplikasi menggunakan OpenStreetMap via WebView sehingga tidak memakai `react-native-maps`.
  */
-const googleMapsApiKey =
-  process.env.GOOGLE_MAPS_API_KEY ?? process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
 const googleServicesFile =
   process.env.GOOGLE_SERVICES_JSON ?? './google-services.json';
 
@@ -32,16 +26,5 @@ module.exports = ({ config }) => ({
         defaultChannel: 'default',
       },
     ],
-    ...(googleMapsApiKey
-      ? [
-          [
-            'react-native-maps',
-            {
-              androidGoogleMapsApiKey: googleMapsApiKey,
-              iosGoogleMapsApiKey: googleMapsApiKey,
-            },
-          ],
-        ]
-      : []),
   ],
 });

@@ -58,12 +58,18 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/424ffacd-ce35-4722-be6e-a57a6ec91a5d"
+    },
     "extra": {
       "router": {},
       "eas": {
         "projectId": "424ffacd-ce35-4722-be6e-a57a6ec91a5d"
       }
     },
-    "owner": "revanssss"
+    "owner": "ppk-8"
   }
 }

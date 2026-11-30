@@ -18,6 +18,10 @@ export default function AsistenLayout() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
+          name="class"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
           name="practicum/[practicumId]"
           options={{ headerShown: false }}
         />

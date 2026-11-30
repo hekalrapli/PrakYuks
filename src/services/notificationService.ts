@@ -48,6 +48,7 @@ export interface NotificationTargetPayload {
   fineId?: string;
   orderId?: string;
   type?:
+    | 'session_created'
     | 'session_opened'
     | 'schedule_modified'
     | 'leave_decision'

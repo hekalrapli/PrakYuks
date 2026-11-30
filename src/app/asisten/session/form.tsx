@@ -12,6 +12,11 @@ import {
 } from 'react-native';
 
 import { CalendarDateModal } from '@/components/attendance/calendar-date-modal';
+import {
+  SessionLocationPickerModal,
+  SessionPracticumPickerModal,
+  type SessionLocationMode,
+} from '@/components/attendance/session-form-pickers';
 import { TimePickerModal } from '@/components/attendance/time-picker-modal';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
@@ -34,8 +39,9 @@ import {
   type SessionInput,
 } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
+import type { Laboratory } from '@/types/attendance';
 
-type FieldKey = keyof SessionInput;
+type FieldKey = keyof SessionInput | 'practicum';
 
 const DEFAULT_SESSION_DURATION_MINUTES = 100; // 1 jam 40 menit (standar 2 SKS praktikum)
 
@@ -56,21 +62,30 @@ export default function SessionFormScreen() {
   const theme = useTheme();
   const { profile } = useAuth();
   const { showToast } = useToast();
-  const { practicumId: initialPracticumId, sessionId } = useLocalSearchParams<{
+  const {
+    practicumId: initialPracticumId,
+    sessionId,
+    className: preferredClassName,
+  } = useLocalSearchParams<{
     practicumId?: string;
     sessionId?: string;
+    className?: string;
   }>();
 
   const isEditing = Boolean(sessionId);
   const feed = usePracticumFeed('asisten', profile?.uid);
   const labsFeed = useLaboratories();
+
   const [selectedPracticumId, setSelectedPracticumId] = useState(
     initialPracticumId ?? ''
   );
 
+  // Saat hanya ada 1 praktikum yang diampu, otomatis terpilih agar lebih ringkas.
   const activePracticumId = isEditing
-    ? initialPracticumId
-    : selectedPracticumId || initialPracticumId || feed.practicums[0]?.id;
+    ? (initialPracticumId ?? '')
+    : selectedPracticumId ||
+      initialPracticumId ||
+      (feed.practicums.length === 1 ? feed.practicums[0].id : '');
 
   const detail = useSessionDetail(
     isEditing ? activePracticumId : undefined,
@@ -82,26 +97,48 @@ export default function SessionFormScreen() {
   const [endTime, setEndTime] = useState('');
   const [room, setRoom] = useState('');
   const [labId, setLabId] = useState('');
+  const [locationMode, setLocationMode] = useState<SessionLocationMode>('none');
   const [touched, setTouched] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const [practicumModalOpen, setPracticumModalOpen] = useState(false);
+  const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [activeTimePicker, setActiveTimePicker] = useState<'start' | 'end' | null>(
     null
   );
+
   const initializedRef = useRef(false);
   const savingRef = useRef(false);
 
   useEffect(() => {
     if (isEditing && detail.session && !initializedRef.current) {
+      const existingLabId = detail.session.lab_id ?? '';
+      const existingRoom = detail.session.room ?? '';
       setDate(detail.session.date);
       setStartTime(detail.session.startTime);
       setEndTime(detail.session.endTime);
-      setRoom(detail.session.room);
-      setLabId(detail.session.lab_id ?? '');
+      setRoom(existingRoom);
+      setLabId(existingLabId);
+      setLocationMode(
+        existingLabId ? 'lab' : existingRoom.trim() ? 'custom' : 'none'
+      );
       initializedRef.current = true;
     }
   }, [isEditing, detail.session]);
+
+  const selectedLab = useMemo(
+    () => (labId ? labsFeed.labs.find((item) => item.id === labId) ?? null : null),
+    [labId, labsFeed.labs]
+  );
+
+  const hasDanglingLab =
+    locationMode === 'lab' &&
+    Boolean(labId) &&
+    !labsFeed.loading &&
+    !labsFeed.error &&
+    selectedLab === null;
 
   // Penanda tanggal yang sudah memiliki jadwal agar Asprak mudah menghindari bentrok.
   const sessionDateIndicators = useMemo(() => {
@@ -219,10 +256,22 @@ export default function SessionFormScreen() {
     room,
     lab_id: labId || undefined,
   });
-  const isValid = Boolean(activePracticumId) && Object.keys(errors).length === 0;
+  const practicumError =
+    !isEditing && touched.practicum && !activePracticumId
+      ? 'Praktikum wajib dipilih.'
+      : undefined;
+  const isValid =
+    Boolean(activePracticumId) &&
+    locationMode !== 'none' &&
+    Object.keys(errors).length === 0;
 
   const markTouched = (field: FieldKey) => {
     setTouched((curr) => ({ ...curr, [field]: true }));
+  };
+
+  const handleSelectPracticum = (id: string) => {
+    setSelectedPracticumId(id);
+    markTouched('practicum');
   };
 
   const handleSelectDateFromCalendar = (midnightMs: number | null) => {
@@ -246,13 +295,36 @@ export default function SessionFormScreen() {
     markTouched('endTime');
   };
 
+  const handleSelectLab = (lab: Laboratory) => {
+    setLocationMode('lab');
+    setLabId(lab.id);
+    setRoom(lab.nama.slice(0, 60));
+    markTouched('room');
+  };
+
+  const handleSelectCustomLocation = () => {
+    const switchingFromLab = locationMode === 'lab';
+    setLocationMode('custom');
+    setLabId('');
+    if (switchingFromLab) {
+      setRoom('');
+    }
+    markTouched('room');
+  };
+
   const handleSubmit = async () => {
-    if (savingRef.current || !activePracticumId) {
+    if (savingRef.current) {
       return;
     }
 
-    if (!isValid) {
-      setTouched({ date: true, startTime: true, endTime: true, room: true });
+    if (!isValid || !activePracticumId) {
+      setTouched({
+        practicum: true,
+        date: true,
+        startTime: true,
+        endTime: true,
+        room: true,
+      });
       return;
     }
 
@@ -261,13 +333,16 @@ export default function SessionFormScreen() {
     setFormError(null);
 
     try {
+      const resolvedLabId =
+        locationMode === 'lab' && !hasDanglingLab ? labId : undefined;
+
       if (isEditing && sessionId) {
         await updateSession(activePracticumId, sessionId, {
           date,
           startTime,
           endTime,
           room,
-          lab_id: labId || undefined,
+          lab_id: resolvedLabId,
         });
         showToast('Jadwal sesi berhasil diperbarui', 'success');
         router.back();
@@ -277,7 +352,7 @@ export default function SessionFormScreen() {
           startTime,
           endTime,
           room,
-          lab_id: labId || undefined,
+          lab_id: resolvedLabId,
         });
         showToast('Sesi baru berhasil ditambahkan', 'success');
         router.replace({
@@ -298,6 +373,21 @@ export default function SessionFormScreen() {
   const dateError = touched.date ? errors.date : undefined;
   const startError = touched.startTime ? errors.startTime : undefined;
   const endError = touched.endTime ? errors.endTime : undefined;
+  const locationError = touched.room ? errors.room : undefined;
+
+  const locationDisplayTitle =
+    locationMode === 'lab'
+      ? (selectedLab?.nama ?? (room || 'Memuat laboratorium…'))
+      : locationMode === 'custom'
+        ? 'Lokasi / ruang lain (ketik manual)'
+        : '';
+
+  const locationDisplaySub =
+    locationMode === 'lab' && selectedLab
+      ? `${selectedLab.gedung ? `${selectedLab.gedung} · ` : ''}Radius ${selectedLab.radius_meter} m`
+      : locationMode === 'custom'
+        ? 'Isi nama ruang pengganti di bawah'
+        : undefined;
 
   return (
     <DetailScreen title={screenTitle}>
@@ -309,49 +399,8 @@ export default function SessionFormScreen() {
             style={styles.flex}
             contentContainerStyle={styles.content}
             keyboardShouldPersistTaps="handled">
-            {!isEditing && !initialPracticumId ? (
-              <View style={styles.practicumPicker}>
-                <Text style={[styles.pickerLabel, { color: theme.textPrimary }]}>
-                  Pilih praktikum *
-                </Text>
-                <View style={styles.pickerList}>
-                  {feed.practicums.map((item) => {
-                    const selected = item.id === activePracticumId;
-                    return (
-                      <Pressable
-                        key={item.id}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected }}
-                        onPress={() => setSelectedPracticumId(item.id)}
-                        style={[
-                          styles.pickerItem,
-                          {
-                            backgroundColor: selected
-                              ? theme.primarySoft
-                              : theme.surface,
-                            borderColor: selected ? theme.primary : theme.border,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.pickerTitle,
-                            { color: theme.textPrimary },
-                          ]}>
-                          {item.name}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.pickerSub,
-                            { color: theme.textSecondary },
-                          ]}>
-                          Kelas {item.className}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : selectedPracticum ? (
+            {/* 1. Praktikum — Dropdown saat Tambah Sesi, info tetap saat Ubah Sesi */}
+            {isEditing && selectedPracticum ? (
               <View style={styles.headerBlock}>
                 <Text style={[styles.heading, { color: theme.textPrimary }]}>
                   {selectedPracticum.name}
@@ -360,10 +409,90 @@ export default function SessionFormScreen() {
                   Kelas {selectedPracticum.className}
                 </Text>
               </View>
-            ) : null}
+            ) : (
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
+                  Praktikum *
+                </Text>
+                <Pressable
+                  accessibilityLabel="Pilih praktikum"
+                  accessibilityRole="button"
+                  disabled={submitting}
+                  onPress={() => {
+                    markTouched('practicum');
+                    setPracticumModalOpen(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.selectorField,
+                    styles.selectorFieldTall,
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor: practicumError
+                        ? theme.error
+                        : selectedPracticum
+                          ? theme.borderStrong
+                          : theme.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}>
+                  <SymbolView
+                    name={{
+                      ios: 'book.closed',
+                      android: 'menu_book',
+                      web: 'menu_book',
+                    }}
+                    size={19}
+                    tintColor={selectedPracticum ? theme.primary : theme.textTertiary}
+                  />
+                  <View style={styles.selectorTextGroup}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.selectorText,
+                        {
+                          color: selectedPracticum
+                            ? theme.textPrimary
+                            : theme.textTertiary,
+                          fontWeight: selectedPracticum ? '600' : '400',
+                        },
+                      ]}>
+                      {selectedPracticum?.name ?? 'Pilih praktikum'}
+                    </Text>
+                    {selectedPracticum ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.selectorSubText,
+                          { color: theme.textSecondary },
+                        ]}>
+                        Kelas {selectedPracticum.className}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <SymbolView
+                    name={{
+                      ios: 'chevron.down',
+                      android: 'keyboard_arrow_down',
+                      web: 'keyboard_arrow_down',
+                    }}
+                    size={18}
+                    tintColor={theme.textSecondary}
+                  />
+                </Pressable>
+                {practicumError ? (
+                  <Text style={[styles.fieldError, { color: theme.error }]}>
+                    {practicumError}
+                  </Text>
+                ) : (
+                  <Text style={[styles.fieldHelper, { color: theme.textSecondary }]}>
+                    Ketuk untuk memilih mata kuliah praktikum dan kelas.
+                  </Text>
+                )}
+              </View>
+            )}
 
             <View style={styles.fields}>
-              {/* Tanggal sesi — pilih dari kalender */}
+              {/* 2. Tanggal sesi — Kalender */}
               <View style={styles.fieldGroup}>
                 <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
                   Tanggal sesi *
@@ -401,6 +530,7 @@ export default function SessionFormScreen() {
                     numberOfLines={1}
                     style={[
                       styles.selectorText,
+                      styles.selectorTextFlex,
                       {
                         color: date ? theme.textPrimary : theme.textTertiary,
                         fontWeight: date ? '600' : '400',
@@ -429,7 +559,7 @@ export default function SessionFormScreen() {
                 )}
               </View>
 
-              {/* Jam mulai & Jam selesai — pilih dari TimePickerModal */}
+              {/* 3. Jam mulai & Jam selesai */}
               <View style={styles.timeRow}>
                 <View style={[styles.flex, styles.fieldGroup]}>
                   <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
@@ -468,6 +598,7 @@ export default function SessionFormScreen() {
                       numberOfLines={1}
                       style={[
                         styles.selectorText,
+                        styles.selectorTextFlex,
                         styles.timeValue,
                         {
                           color: startTime ? theme.textPrimary : theme.textTertiary,
@@ -525,6 +656,7 @@ export default function SessionFormScreen() {
                       numberOfLines={1}
                       style={[
                         styles.selectorText,
+                        styles.selectorTextFlex,
                         styles.timeValue,
                         {
                           color: endTime ? theme.textPrimary : theme.textTertiary,
@@ -546,136 +678,128 @@ export default function SessionFormScreen() {
                 </View>
               </View>
 
-              <AppTextField
-                label="Ruang"
-                placeholder="Contoh: Lab Mobile 2"
-                value={room}
-                onChangeText={setRoom}
-                onBlur={() => markTouched('room')}
-                error={touched.room ? errors.room : undefined}
-                helper="Maksimal 60 karakter."
-                maxLength={60}
-                required
-                editable={!submitting}
-              />
+              {/* 4. Lokasi praktikum (WAJIB) — Dropdown Lab + Opsi Ketik Manual */}
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
+                  Lokasi praktikum *
+                </Text>
 
-              <View style={styles.practicumPicker}>
-                <View style={styles.labPickerHeader}>
-                  <Text style={[styles.pickerLabel, { color: theme.textPrimary }]}>
-                    Lokasi laboratorium (opsional)
-                  </Text>
-                </View>
-
-                {labsFeed.loading ? (
-                  <Text style={[styles.pickerSub, { color: theme.textSecondary }]}>
-                    Memuat daftar lokasi lab…
-                  </Text>
-                ) : labsFeed.error ? (
-                  <View style={styles.labErrorRow}>
-                    <Text style={[styles.pickerSub, { color: theme.error }]}>
-                      {labsFeed.error}
+                {hasDanglingLab ? (
+                  <View
+                    style={[
+                      styles.danglingNote,
+                      { backgroundColor: theme.warningSoft },
+                    ]}>
+                    <Text style={[styles.danglingText, { color: theme.warning }]}>
+                      Laboratorium sebelumnya sudah dihapus. Pilih laboratorium lain
+                      atau ketik nama ruang pengganti.
                     </Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      hitSlop={8}
-                      onPress={labsFeed.retry}>
-                      <Text style={[styles.labManageLink, { color: theme.link }]}>
-                        Coba lagi
-                      </Text>
-                    </Pressable>
                   </View>
-                ) : (
-                  <View style={styles.pickerList}>
-                    {labId && !labsFeed.labs.some((item) => item.id === labId) ? (
-                      <View
-                        style={[
-                          styles.danglingNote,
-                          { backgroundColor: theme.warningSoft },
-                        ]}>
-                        <Text
-                          style={[styles.pickerSub, { color: theme.warning }]}>
-                          Lab sebelumnya tidak ditemukan (mungkin sudah dihapus).
-                          Pilih lab lain atau lepaskan tautan di bawah.
-                        </Text>
-                      </View>
-                    ) : null}
+                ) : null}
 
-                    <Pressable
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected: labId === '' }}
-                      disabled={submitting}
-                      onPress={() => setLabId('')}
+                <Pressable
+                  accessibilityLabel="Pilih lokasi praktikum"
+                  accessibilityRole="button"
+                  disabled={submitting}
+                  onPress={() => {
+                    markTouched('room');
+                    setLocationModalOpen(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.selectorField,
+                    locationDisplaySub ? styles.selectorFieldTall : null,
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor:
+                        locationError && locationMode !== 'custom'
+                          ? theme.error
+                          : locationMode !== 'none'
+                            ? theme.borderStrong
+                            : theme.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}>
+                  <SymbolView
+                    name={
+                      locationMode === 'custom'
+                        ? { ios: 'pencil', android: 'edit', web: 'edit' }
+                        : {
+                            ios: 'mappin.and.ellipse',
+                            android: 'location_on',
+                            web: 'location_on',
+                          }
+                    }
+                    size={19}
+                    tintColor={
+                      locationMode !== 'none' ? theme.primary : theme.textTertiary
+                    }
+                  />
+                  <View style={styles.selectorTextGroup}>
+                    <Text
+                      numberOfLines={1}
                       style={[
-                        styles.pickerItem,
+                        styles.selectorText,
                         {
-                          backgroundColor:
-                            labId === '' ? theme.primarySoft : theme.surface,
-                          borderColor:
-                            labId === '' ? theme.primary : theme.border,
+                          color: locationDisplayTitle
+                            ? theme.textPrimary
+                            : theme.textTertiary,
+                          fontWeight: locationDisplayTitle ? '600' : '400',
                         },
                       ]}>
+                      {locationDisplayTitle ||
+                        'Pilih laboratorium atau ketik lokasi lain'}
+                    </Text>
+                    {locationDisplaySub ? (
                       <Text
+                        numberOfLines={1}
                         style={[
-                          styles.pickerTitle,
-                          { color: theme.textPrimary },
-                        ]}>
-                        Tanpa lokasi lab
-                      </Text>
-                      <Text
-                        style={[
-                          styles.pickerSub,
+                          styles.selectorSubText,
                           { color: theme.textSecondary },
                         ]}>
-                        Sesi tidak ditautkan ke lokasi laboratorium tertentu
+                        {locationDisplaySub}
                       </Text>
-                    </Pressable>
-
-                    {labsFeed.labs.map((lab) => {
-                      const selected = lab.id === labId;
-                      return (
-                        <Pressable
-                          key={lab.id}
-                          accessibilityRole="radio"
-                          accessibilityState={{ selected }}
-                          disabled={submitting}
-                          onPress={() => {
-                            setLabId(lab.id);
-                            if (!room.trim()) {
-                              setRoom(lab.nama.slice(0, 60));
-                            }
-                          }}
-                          style={[
-                            styles.pickerItem,
-                            {
-                              backgroundColor: selected
-                                ? theme.primarySoft
-                                : theme.surface,
-                              borderColor: selected
-                                ? theme.primary
-                                : theme.border,
-                            },
-                          ]}>
-                          <Text
-                            style={[
-                              styles.pickerTitle,
-                              { color: theme.textPrimary },
-                            ]}>
-                            {lab.nama}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.pickerSub,
-                              { color: theme.textSecondary },
-                            ]}>
-                            {lab.gedung ? `${lab.gedung} · ` : ''}Radius{' '}
-                            {lab.radius_meter} m
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+                    ) : null}
                   </View>
-                )}
+                  <SymbolView
+                    name={{
+                      ios: 'chevron.down',
+                      android: 'keyboard_arrow_down',
+                      web: 'keyboard_arrow_down',
+                    }}
+                    size={18}
+                    tintColor={theme.textSecondary}
+                  />
+                </Pressable>
+
+                {locationMode !== 'custom' ? (
+                  locationError ? (
+                    <Text style={[styles.fieldError, { color: theme.error }]}>
+                      {locationError}
+                    </Text>
+                  ) : (
+                    <Text
+                      style={[styles.fieldHelper, { color: theme.textSecondary }]}>
+                      Pilih dari daftar laboratorium, atau pilih opsi ketik manual
+                      bila laboratorium sedang terpakai.
+                    </Text>
+                  )
+                ) : null}
               </View>
+
+              {locationMode === 'custom' ? (
+                <AppTextField
+                  label="Nama ruang / lokasi pengganti"
+                  placeholder="Contoh: Ruang Kuliah 302, Gedung B"
+                  value={room}
+                  onChangeText={setRoom}
+                  onBlur={() => markTouched('room')}
+                  error={locationError}
+                  helper="Maksimal 60 karakter."
+                  maxLength={60}
+                  required
+                  editable={!submitting}
+                />
+              ) : null}
             </View>
 
             {formError ? (
@@ -701,6 +825,28 @@ export default function SessionFormScreen() {
         </DraggableDetailSheet>
       </KeyboardAvoidingView>
 
+      <SessionPracticumPickerModal
+        visible={practicumModalOpen}
+        practicums={feed.practicums}
+        selectedPracticumId={activePracticumId}
+        preferredClassName={preferredClassName}
+        onSelect={handleSelectPracticum}
+        onClose={() => setPracticumModalOpen(false)}
+      />
+
+      <SessionLocationPickerModal
+        visible={locationModalOpen}
+        labs={labsFeed.labs}
+        loading={labsFeed.loading}
+        error={labsFeed.error}
+        onRetry={labsFeed.retry}
+        selectedMode={locationMode}
+        selectedLabId={labId}
+        onSelectLab={handleSelectLab}
+        onSelectCustom={handleSelectCustomLocation}
+        onClose={() => setLocationModalOpen(false)}
+      />
+
       <CalendarDateModal
         visible={calendarOpen}
         mode="pick"
@@ -722,7 +868,12 @@ export default function SessionFormScreen() {
       <TimePickerModal
         visible={activeTimePicker === 'end'}
         title="Pilih Jam Selesai"
-        value={endTime || (startTime ? addMinutesToTime(startTime, DEFAULT_SESSION_DURATION_MINUTES) : '09:40')}
+        value={
+          endTime ||
+          (startTime
+            ? addMinutesToTime(startTime, DEFAULT_SESSION_DURATION_MINUTES)
+            : '09:40')
+        }
         onSelect={handleSelectEndTime}
         onClose={() => setActiveTimePicker(null)}
       />
@@ -737,7 +888,7 @@ const styles = StyleSheet.create({
     padding: Spacing.three,
     paddingTop: Spacing.one,
     paddingBottom: Spacing.four,
-    gap: Spacing.four,
+    gap: Spacing.three,
     maxWidth: 560,
     alignSelf: 'center',
     width: '100%',
@@ -745,29 +896,6 @@ const styles = StyleSheet.create({
   headerBlock: { gap: Spacing.half },
   heading: { ...Typography.sectionTitle },
   subtitle: { ...Typography.caption },
-  practicumPicker: { gap: Spacing.two },
-  pickerLabel: { ...Typography.label },
-  pickerList: { gap: Spacing.two },
-  pickerItem: {
-    padding: Spacing.three,
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    gap: 2,
-  },
-  pickerTitle: { ...Typography.bodyStrong },
-  pickerSub: { ...Typography.caption },
-  labPickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  labManageLink: { ...Typography.label },
-  labErrorRow: { gap: Spacing.one },
-  danglingNote: {
-    borderRadius: Radius.md,
-    padding: Spacing.two,
-  },
   fields: { gap: Spacing.three },
   fieldGroup: { gap: Spacing.one },
   fieldLabel: { ...Typography.label },
@@ -780,10 +908,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.two,
   },
-  selectorText: {
-    ...Typography.body,
+  selectorFieldTall: {
+    minHeight: 58,
+    paddingVertical: Spacing.two,
+  },
+  selectorTextGroup: {
     flex: 1,
     minWidth: 0,
+    gap: 2,
+  },
+  selectorText: {
+    ...Typography.body,
+    flexShrink: 1,
+  },
+  selectorTextFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  selectorSubText: {
+    ...Typography.caption,
+    fontSize: 12,
   },
   timeValue: {
     fontVariant: ['tabular-nums'],
@@ -791,6 +935,11 @@ const styles = StyleSheet.create({
   fieldHelper: { ...Typography.caption },
   fieldError: { ...Typography.caption, fontWeight: '600' },
   timeRow: { flexDirection: 'row', gap: Spacing.two },
+  danglingNote: {
+    borderRadius: Radius.md,
+    padding: Spacing.two,
+  },
+  danglingText: { ...Typography.caption },
   errorPanel: {
     borderRadius: Radius.lg,
     padding: Spacing.three,
@@ -799,7 +948,10 @@ const styles = StyleSheet.create({
   footer: {
     borderTopWidth: 1,
     padding: Spacing.three,
-    alignItems: 'center',
   },
-  footerContent: { width: '100%', maxWidth: 560 },
+  footerContent: {
+    maxWidth: 560,
+    width: '100%',
+    alignSelf: 'center',
+  },
 });
