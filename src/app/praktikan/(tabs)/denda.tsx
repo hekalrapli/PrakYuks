@@ -132,7 +132,7 @@ export default function PraktikanDendaTabScreen() {
   const activeRetry =
     section === 'fines' ? finesFeed.retry : paymentsFeed.retry;
 
-  const renderTopHeader = () => (
+  const topHeader = (
     <View style={styles.headerBlock}>
       {/* Ringkasan Total Tagihan Denda */}
       <View
@@ -275,7 +275,7 @@ export default function PraktikanDendaTabScreen() {
               tintColor={theme.textSecondary}
             />
           }
-          ListHeaderComponent={renderTopHeader}
+          ListHeaderComponent={topHeader}
           ListEmptyComponent={
             finesFeed.fines.length === 0 ? (
               <EmptyState
@@ -378,7 +378,7 @@ export default function PraktikanDendaTabScreen() {
               tintColor={theme.textSecondary}
             />
           }
-          ListHeaderComponent={renderTopHeader}
+          ListHeaderComponent={topHeader}
           ListEmptyComponent={
             paymentsFeed.transactions.length === 0 ? (
               <EmptyState
