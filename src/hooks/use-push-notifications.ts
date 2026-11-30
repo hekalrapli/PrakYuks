@@ -52,6 +52,10 @@ export const NOTIFICATION_EVENT_ROUTES: Record<
   string,
   Partial<Record<UserRole, SessionRoutePathname>>
 > = {
+  session_created: {
+    praktikan: '/praktikan/session/[sessionId]',
+    asisten: '/asisten/session/[sessionId]',
+  },
   session_opened: {
     praktikan: '/praktikan/session/[sessionId]',
     asisten: '/asisten/session/[sessionId]',

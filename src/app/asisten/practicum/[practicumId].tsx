@@ -21,6 +21,7 @@ import { useAuth } from '@/store/auth-context';
 import type { SessionStatus } from '@/types/attendance';
 
 type ClassTab = 'sesi' | 'peserta';
+type SessionFilter = 'all' | 'active' | 'closed';
 
 const STATUS_PRIORITY: Record<SessionStatus, number> = {
   open: 0,
@@ -59,6 +60,7 @@ export default function AsistenClassDetailScreen() {
   } = usePracticumDetail(practicumId);
 
   const [activeTab, setActiveTab] = useState<ClassTab>('sesi');
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
 
   const sortedSessions = useMemo(() => {
     return [...sessions].sort((a, b) => {
@@ -73,13 +75,25 @@ export default function AsistenClassDetailScreen() {
     });
   }, [sessions]);
 
+  const visibleSessions = useMemo(() => {
+    if (sessionFilter === 'all') {
+      return sortedSessions;
+    }
+    if (sessionFilter === 'active') {
+      return sortedSessions.filter(
+        (s) => s.status === 'open' || s.status === 'upcoming'
+      );
+    }
+    return sortedSessions.filter((s) => s.status === 'closed');
+  }, [sortedSessions, sessionFilter]);
+
   if (!practicumId) {
     return (
-      <DetailScreen title="Detail Kelas">
+      <DetailScreen title="Detail Praktikum">
         <View style={styles.fallback}>
           <EmptyState
-            title="Kelas tidak ditemukan"
-            description="Kelas praktikum yang Anda cari tidak tersedia."
+            title="Praktikum tidak ditemukan"
+            description="Praktikum yang Anda cari tidak tersedia."
             actionLabel="Kembali ke jadwal"
             onAction={() => router.replace('/asisten')}
           />
@@ -90,9 +104,9 @@ export default function AsistenClassDetailScreen() {
 
   if (loading) {
     return (
-      <DetailScreen title="Detail Kelas">
+      <DetailScreen title="Detail Praktikum">
         <View style={styles.fallback}>
-          <LoadingState label="Memuat detail kelas…" />
+          <LoadingState label="Memuat detail praktikum…" />
         </View>
       </DetailScreen>
     );
@@ -100,7 +114,7 @@ export default function AsistenClassDetailScreen() {
 
   if (error) {
     return (
-      <DetailScreen title="Detail Kelas">
+      <DetailScreen title="Detail Praktikum">
         <View style={styles.fallback}>
           <ErrorState message={error} onRetry={retry} />
         </View>
@@ -110,11 +124,11 @@ export default function AsistenClassDetailScreen() {
 
   if (!practicum) {
     return (
-      <DetailScreen title="Detail Kelas">
+      <DetailScreen title="Detail Praktikum">
         <View style={styles.fallback}>
           <EmptyState
-            title="Kelas tidak ditemukan"
-            description="Kelas praktikum tidak tersedia atau sudah dihapus oleh Aslab."
+            title="Praktikum tidak ditemukan"
+            description="Praktikum tidak tersedia atau sudah dihapus oleh Aslab."
             actionLabel="Kembali ke jadwal"
             onAction={() => router.replace('/asisten')}
           />
@@ -140,8 +154,14 @@ export default function AsistenClassDetailScreen() {
     { value: 'peserta', label: 'Peserta', count: studentIds.length },
   ];
 
+  const sessionFilterOptions: SegmentOption<SessionFilter>[] = [
+    { value: 'all', label: 'Semua', count: sessions.length },
+    { value: 'active', label: 'Aktif', count: activeCount },
+    { value: 'closed', label: 'Selesai', count: closedCount },
+  ];
+
   return (
-    <DetailScreen title="Detail Kelas">
+    <DetailScreen title="Detail Praktikum">
       <DraggableDetailSheet>
         <View style={styles.tabsWrap}>
           <SegmentedControl<ClassTab>
@@ -203,6 +223,14 @@ export default function AsistenClassDetailScreen() {
                 Jadwal & Sesi ({sessions.length})
               </Text>
 
+              {sessions.length > 0 ? (
+                <SegmentedControl<SessionFilter>
+                  onChange={setSessionFilter}
+                  options={sessionFilterOptions}
+                  value={sessionFilter}
+                />
+              ) : null}
+
               {sortedSessions.length === 0 ? (
                 <EmptyState
                   title="Belum ada sesi"
@@ -215,8 +243,19 @@ export default function AsistenClassDetailScreen() {
                     })
                   }
                 />
+              ) : visibleSessions.length === 0 ? (
+                <EmptyState
+                  title={
+                    sessionFilter === 'active'
+                      ? 'Tidak ada sesi aktif'
+                      : 'Belum ada sesi selesai'
+                  }
+                  description="Ganti filter untuk melihat sesi lainnya pada praktikum ini."
+                  actionLabel="Tampilkan semua sesi"
+                  onAction={() => setSessionFilter('all')}
+                />
               ) : (
-                sortedSessions.map((session) => (
+                visibleSessions.map((session) => (
                   <ScheduleListItem
                     key={session.id}
                     practicum={practicum}

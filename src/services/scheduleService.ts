@@ -27,6 +27,7 @@ import { getHumanReadableErrorMessage } from './errorHandler';
 import { auth, db } from './firebase';
 import {
   notifyScheduleModified,
+  notifySessionCreated,
   notifySessionOpened,
 } from './pushDispatcher';
 
@@ -317,9 +318,9 @@ export function validateSessionInput(
   }
 
   if (!room) {
-    errors.room = 'Ruang wajib diisi.';
+    errors.room = 'Lokasi praktikum wajib dipilih atau diisi.';
   } else if (room.length > 60) {
-    errors.room = 'Ruang maksimal 60 karakter.';
+    errors.room = 'Nama lokasi maksimal 60 karakter.';
   }
 
   const labId = input.lab_id?.trim() ?? '';
@@ -633,6 +634,18 @@ export async function createSession(
       collection(db, 'practicums', practicumId, 'sessions'),
       payload
     );
+
+    // Kirim notifikasi non-blocking ke peserta setelah sesi baru berhasil dibuat.
+    void notifySessionCreated({
+      practicumId,
+      sessionId: docRef.id,
+      date: params.date.trim(),
+      startTime: params.startTime.trim(),
+      endTime: params.endTime.trim(),
+      room: params.room.trim(),
+      triggeredByUid: auth.currentUser?.uid,
+    }).catch(() => undefined);
+
     return docRef.id;
   } catch (error) {
     throw new Error(getHumanReadableErrorMessage(error));
