@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
-import { Radius, Spacing, Typography } from '@/constants/theme';
+import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type {
   ScheduleDateIndicator,
@@ -46,7 +46,6 @@ export function ScheduleFilterBar({
   onSelectDate,
   dateIndicators,
 }: ScheduleFilterBarProps) {
-  const theme = useTheme();
   const [practicumModalOpen, setPracticumModalOpen] = useState(false);
   const [calendarModalOpen, setCalendarModalOpen] = useState(false);
 
@@ -74,15 +73,12 @@ export function ScheduleFilterBar({
     selectedDateMs !== null ? formatShortDateLabel(selectedDateMs) : 'Semua tanggal';
 
   return (
-    <View
-      style={[
-        styles.wrapper,
-        { backgroundColor: theme.background, borderBottomColor: theme.border },
-      ]}>
+    <View style={styles.wrapper}>
       <View style={styles.inner}>
         <SegmentedControl
           onChange={onChangeStatus}
           options={statusOptions}
+          surface="elevated"
           value={statusFilter}
         />
 
@@ -158,9 +154,10 @@ function DropdownTrigger({
     <View
       style={[
         styles.triggerContainer,
+        Shadow.soft,
         {
           backgroundColor: active ? theme.primarySoft : theme.surface,
-          borderColor: active ? theme.link : theme.borderStrong,
+          borderColor: active ? theme.link : theme.border,
         },
       ]}>
       <Pressable
@@ -211,8 +208,8 @@ function DropdownTrigger({
 
 const styles = StyleSheet.create({
   wrapper: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    paddingTop: Spacing.two,
+    backgroundColor: 'transparent',
+    paddingTop: Spacing.one,
     paddingBottom: Spacing.two,
   },
   inner: {

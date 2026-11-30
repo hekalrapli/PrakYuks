@@ -82,6 +82,70 @@ export const Colors = {
   dark: darkColors,
 } as const;
 
+/**
+ * Palet gradasi oranye-koral hangat untuk ambient glow layar atas,
+ * kartu sorotan, header detail, dan bilah navigasi bawah (Light & Dark).
+ */
+export const Gradients = {
+  light: {
+    /** Wash lembut bagian atas layar (mengikuti inspirasi glow pastel di atas kanvas putih). */
+    ambientTop: '#FFCBA8',
+    ambientMid: '#FFE6D4',
+    ambientFade: '#FFFFFF',
+    ambientOrbPrimary: '#FF8A68',
+    ambientOrbSecondary: '#FFB778',
+    ambientTopOpacity: 0.72,
+    ambientMidOpacity: 0.42,
+    ambientOrbPrimaryOpacity: 0.34,
+    ambientOrbSecondaryOpacity: 0.28,
+    /** Header detail (teks putih #FFFFFF di atas koral-oranye hangat). */
+    headerStart: '#B93E22',
+    headerMid: '#D4542F',
+    headerEnd: '#EE784C',
+    headerGlow: '#FFB48A',
+    /** Kartu sorotan jadwal (teks gelap onAccent #2A1A14). */
+    heroStart: '#FFB184',
+    heroMid: '#FF8D68',
+    heroEnd: '#F2734E',
+    heroGlow: '#FFE7D4',
+    /** Bottom nav pill melayang (teks gelap onAccent #2A1A14). */
+    pillStart: '#FF9E74',
+    pillMid: '#FF8A68',
+    pillEnd: '#F0714D',
+    /** Kartu lembut bernuansa oranye pastel (teks gelap textPrimary #241C18). */
+    softCardStart: '#FFF1E6',
+    softCardEnd: '#FFE3CE',
+    softCardGlow: '#FF9C72',
+    softCardGlowOpacity: 0.16,
+  },
+  dark: {
+    ambientTop: '#C9492B',
+    ambientMid: '#7A2C1A',
+    ambientFade: '#141110',
+    ambientOrbPrimary: '#FF8A68',
+    ambientOrbSecondary: '#D96336',
+    ambientTopOpacity: 0.32,
+    ambientMidOpacity: 0.14,
+    ambientOrbPrimaryOpacity: 0.22,
+    ambientOrbSecondaryOpacity: 0.16,
+    headerStart: '#742514',
+    headerMid: '#A3381F',
+    headerEnd: '#C9492B',
+    headerGlow: '#FF9F7F',
+    heroStart: '#96311A',
+    heroMid: '#C9492B',
+    heroEnd: '#DF643E',
+    heroGlow: '#FFA784',
+    pillStart: '#A6371E',
+    pillMid: '#C9492B',
+    pillEnd: '#DE5E3B',
+    softCardStart: '#261A16',
+    softCardEnd: '#332019',
+    softCardGlow: '#FF8A68',
+    softCardGlowOpacity: 0.14,
+  },
+} as const;
+
 export const Spacing = {
   half: 2,
   one: 4,

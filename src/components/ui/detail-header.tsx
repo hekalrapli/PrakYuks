@@ -12,8 +12,8 @@ interface DetailHeaderProps {
 }
 
 /**
- * Header koral untuk layar detail: tombol kembali bulat, judul tengah,
- * dan dekorasi lingkaran samar. Sheet putih menimpa bagian bawahnya.
+ * Header transparan di atas latar gradasi DetailScreen: tombol kembali bulat,
+ * judul tengah, dan dekorasi lingkaran samar. Sheet di bawahnya dapat ditarik.
  */
 export function DetailHeader({ title, right }: DetailHeaderProps) {
   const theme = useTheme();
@@ -24,7 +24,7 @@ export function DetailHeader({ title, right }: DetailHeaderProps) {
       style={[
         styles.container,
         {
-          backgroundColor: theme.primary,
+          backgroundColor: 'transparent',
           paddingTop: insets.top + Spacing.two,
         },
       ]}>

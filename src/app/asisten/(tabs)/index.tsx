@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import { RefreshControl, SectionList, StyleSheet, Text, View } from 'react-native';
 
 import { isSessionHappeningNow } from '@/components/attendance/now-marker';
 import { ScheduleFilterBar } from '@/components/attendance/schedule-filter-bar';
@@ -8,11 +8,11 @@ import { ScheduleTimelineItem } from '@/components/attendance/schedule-timeline-
 import { SessionDateHeader } from '@/components/attendance/session-date-header';
 import { SessionHighlightCard } from '@/components/attendance/session-highlight-card';
 import { EmptyState } from '@/components/ui/empty-state';
+import { SurfaceGradient } from '@/components/ui/orange-gradient';
 import { ErrorState } from '@/components/ui/screen-state';
 import { SkeletonCardList } from '@/components/ui/skeleton';
-import { StatusDot } from '@/components/ui/status-dot';
 import { TabScreen } from '@/components/ui/tab-screen';
-import { Radius, Spacing } from '@/constants/theme';
+import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
 import {
@@ -134,10 +134,46 @@ export default function AsistenScheduleScreen() {
           />
         ) : null}
 
-        <View style={[styles.summary, { backgroundColor: theme.surfaceSubtle }]}>
-          <StatusDot label={`${scopedCounts.open} dibuka`} tone="success" />
-          <StatusDot label={`${scopedCounts.upcoming} belum dibuka`} tone="muted" />
-          <StatusDot label={`${scopedCounts.closed} ditutup`} tone="neutral" />
+        <View
+          style={[
+            styles.summaryCard,
+            Shadow.soft,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}>
+          <SurfaceGradient borderRadius={Radius.card} variant="softCard" />
+          <View style={styles.summaryItem}>
+            <Text
+              style={[
+                styles.summaryValue,
+                {
+                  color:
+                    scopedCounts.open > 0 ? theme.success : theme.textPrimary,
+                },
+              ]}>
+              {scopedCounts.open}
+            </Text>
+            <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>
+              Dibuka
+            </Text>
+          </View>
+          <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
+          <View style={styles.summaryItem}>
+            <Text style={[styles.summaryValue, { color: theme.textPrimary }]}>
+              {scopedCounts.upcoming}
+            </Text>
+            <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>
+              Belum Dibuka
+            </Text>
+          </View>
+          <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
+          <View style={styles.summaryItem}>
+            <Text style={[styles.summaryValue, { color: theme.textPrimary }]}>
+              {scopedCounts.closed}
+            </Text>
+            <Text style={[styles.summaryLabel, { color: theme.textSecondary }]}>
+              Selesai
+            </Text>
+          </View>
         </View>
       </View>
     );
@@ -147,27 +183,22 @@ export default function AsistenScheduleScreen() {
     if (rows.length === 0) {
       return (
         <EmptyState
-          title="Belum ada jadwal"
+          title={
+            ownedPracticums.length === 0
+              ? 'Belum ada kelas ditugaskan'
+              : 'Belum ada jadwal sesi'
+          }
           description={
             ownedPracticums.length === 0
-              ? 'Tambahkan praktikum baru di tab Kelola untuk mulai mengatur peserta dan sesi jadwal.'
-              : 'Belum ada sesi terjadwal. Tambahkan sesi baru untuk praktikum yang Anda ampu.'
+              ? 'Kelas praktikum yang menjadi tanggung jawab Anda akan tampil di sini setelah diatur oleh Aslab.'
+              : 'Tambahkan sesi baru untuk mulai membuka dan memantau presensi praktikan.'
           }
           actionLabel={
-            isAsisten
-              ? ownedPracticums.length === 0
-                ? 'Tambah praktikum'
-                : 'Tambah sesi'
-              : undefined
+            isAsisten && ownedPracticums.length > 0 ? 'Tambah sesi' : undefined
           }
           onAction={
-            isAsisten
-              ? () =>
-                  router.push(
-                    ownedPracticums.length === 0
-                      ? '/asisten/practicum/form'
-                      : '/asisten/session/form'
-                  )
+            isAsisten && ownedPracticums.length > 0
+              ? () => router.push('/asisten/session/form')
               : undefined
           }
         />
@@ -267,7 +298,7 @@ export default function AsistenScheduleScreen() {
         keyExtractor={(slot) => slot.key}
         style={styles.list}
         contentContainerStyle={styles.content}
-        stickySectionHeadersEnabled
+        stickySectionHeadersEnabled={false}
         refreshControl={
           <RefreshControl
             colors={[theme.primary]}
@@ -311,13 +342,31 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   header: { gap: Spacing.three, marginTop: Spacing.one, marginBottom: Spacing.one },
-  summary: {
+  summaryCard: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: Spacing.three,
-    borderRadius: Radius.lg,
+    borderRadius: Radius.card,
+    borderWidth: 1,
     paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.three,
+    paddingHorizontal: Spacing.two,
+  },
+  summaryItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: Spacing.one,
+  },
+  summaryValue: {
+    ...Typography.cardTitle,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  summaryLabel: {
+    ...Typography.caption,
+    fontSize: 12,
+  },
+  summaryDivider: {
+    width: 1,
+    height: 26,
   },
 });

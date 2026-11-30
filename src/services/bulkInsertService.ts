@@ -96,7 +96,7 @@ export function validateBulkLabRows(
         errors.nama = `Laboratorium "${data.nama}" sudah ada untuk mata kuliah ini.`;
       } else if (row.decision !== 'denied') {
         if (seenStagingNames.has(normalizedName)) {
-          errors.nama = `Duplikat nama "${data.nama}" pada daftar import ini.`;
+          errors.nama = `Duplikat nama "${data.nama}" pada file ini.`;
         } else {
           seenStagingNames.add(normalizedName);
         }

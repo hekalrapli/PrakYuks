@@ -13,21 +13,29 @@ interface SegmentedControlProps<T extends string> {
   options: SegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
+  /** `elevated` cocok diletakkan di atas lapisan gradasi atas agar tampil bersih dan menyatu. */
+  surface?: 'subtle' | 'elevated';
 }
 
 export function SegmentedControl<T extends string>({
   options,
   value,
   onChange,
+  surface = 'subtle',
 }: SegmentedControlProps<T>) {
   const theme = useTheme();
+  const isElevated = surface === 'elevated';
 
   return (
     <View
       accessibilityRole="tablist"
       style={[
         styles.container,
-        { backgroundColor: theme.surfaceSubtle, borderColor: theme.borderStrong },
+        isElevated && Shadow.soft,
+        {
+          backgroundColor: isElevated ? theme.surface : theme.surfaceSubtle,
+          borderColor: isElevated ? theme.border : theme.borderStrong,
+        },
       ]}>
       {options.map((option) => {
         const selected = option.value === value;

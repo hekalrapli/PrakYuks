@@ -3,11 +3,11 @@ import * as WebBrowser from 'expo-web-browser';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaymentStatusBadge } from '@/components/payments/payment-status-badge';
 import { AppButton } from '@/components/ui/app-button';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { useToast } from '@/components/ui/toast-provider';
@@ -31,7 +31,6 @@ import { useAuth } from '@/store/auth-context';
 export default function PraktikanFineDetailScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const { profile } = useAuth();
   const { fineId } = useLocalSearchParams<{ fineId?: string }>();
@@ -200,16 +199,7 @@ export default function PraktikanFineDetailScreen() {
 
   return (
     <DetailScreen title="Detail Tagihan">
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+      <DraggableDetailSheet>
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
           <View
             style={[
@@ -411,7 +401,7 @@ export default function PraktikanFineDetailScreen() {
             </View>
           ) : null}
         </ScrollView>
-      </View>
+      </DraggableDetailSheet>
     </DetailScreen>
   );
 }

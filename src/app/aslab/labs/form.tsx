@@ -8,11 +8,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { useToast } from '@/components/ui/toast-provider';
@@ -43,7 +43,6 @@ import { useAuth } from '@/store/auth-context';
 export default function AslabLabFormScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { showToast } = useToast();
   const { labId } = useLocalSearchParams<{ labId?: string }>();
@@ -115,7 +114,7 @@ export default function AslabLabFormScreen() {
           <EmptyState
             title="Laboratorium tidak ditemukan"
             description="Data laboratorium yang ingin Anda ubah tidak tersedia atau sudah dihapus."
-            actionLabel="Kembali ke daftar lab"
+            actionLabel="Kembali ke Kelola Lab"
             onAction={() => router.replace('/aslab/labs')}
           />
         </View>
@@ -246,16 +245,7 @@ export default function AslabLabFormScreen() {
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}>
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: theme.background,
-              paddingBottom: Math.max(insets.bottom, Spacing.two),
-            },
-          ]}>
-          <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+        <DraggableDetailSheet enabled={!submitting}>
           <ScrollView
             style={styles.flex}
             contentContainerStyle={styles.content}
@@ -267,8 +257,8 @@ export default function AslabLabFormScreen() {
                   : 'Data & Kebijakan Laboratorium'}
               </Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                Atur identitas mata kuliah, titik geofence, cakupan presensi, batas
-                keterlambatan, dan nominal denda.
+                Atur mata kuliah, lokasi peta, jarak jangkauan presensi, batas toleransi
+                terlambat, dan nominal denda.
               </Text>
             </View>
 
@@ -362,7 +352,7 @@ export default function AslabLabFormScreen() {
               />
 
               <AppTextField
-                label="Batas keterlambatan / grace period (menit)"
+                label="Batas toleransi terlambat (menit)"
                 placeholder="Contoh: 15"
                 value={gracePeriodMinutes}
                 onChangeText={setGracePeriodMinutes}
@@ -416,7 +406,7 @@ export default function AslabLabFormScreen() {
               />
             </View>
           </View>
-        </View>
+        </DraggableDetailSheet>
       </KeyboardAvoidingView>
     </DetailScreen>
   );

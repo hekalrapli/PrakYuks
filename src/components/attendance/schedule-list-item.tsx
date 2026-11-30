@@ -2,7 +2,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { formatSessionDateDisplay } from '@/lib/session-date';
+import {
+  formatSessionDateDisplay,
+  formatShortDateLabel,
+  parseSessionDate,
+} from '@/lib/session-date';
 import type { Practicum, Session, SessionStatus } from '@/types/attendance';
 
 interface ScheduleListItemProps {
@@ -11,7 +15,7 @@ interface ScheduleListItemProps {
   assistantName?: string;
   /** Sembunyikan baris jam di dalam kartu saat rentang jam sudah tampil di kolom kiri timeline. */
   hideTime?: boolean;
-  /** Tampilkan tanggal di kartu (dipakai pada grup lintas tanggal seperti "Sedang dibuka"). */
+  /** Tampilkan tanggal ringkas sebaris di header kartu (untuk grup lintas tanggal seperti "Sedang dibuka"). */
   showDate?: boolean;
   onPress: () => void;
 }
@@ -23,10 +27,10 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
 };
 
 /**
- * Kartu sesi dengan latar seragam bersih dan badge status semantik berlabel teks:
- * - `open`: kartu permukaan utama + border hijau tipis + badge hijau "Dibuka".
- * - `upcoming`: kartu permukaan utama + badge hangat "Belum dibuka".
- * - `closed`: kartu netral kalem + badge netral berbingkai "Ditutup".
+ * Kartu sesi dengan tinggi & struktur seragam untuk seluruh status (`open`, `upcoming`, `closed`):
+ * - Baris 1: info ringkas lokasi/tanggal (1 baris) + badge status semantik berbingkai seragam.
+ * - Baris 2: judul praktikum lebar penuh agar pembungkusan teks identik di semua status.
+ * - Baris 3 (opsional): rentang jam & nama asisten.
  */
 export function ScheduleListItem({
   session,
@@ -45,7 +49,16 @@ export function ScheduleListItem({
 
   const cardBackground = isClosed ? theme.surfaceSubtle : theme.surface;
   const cardBorderColor = isOpen ? theme.success : theme.border;
-  const cardBorderWidth = isOpen ? 1.5 : 1;
+
+  const parsedDateMs = parseSessionDate(session.date);
+  const inlineDate = showDate
+    ? Number.isFinite(parsedDateMs)
+      ? formatShortDateLabel(parsedDateMs)
+      : formatSessionDateDisplay(session.date)
+    : null;
+  const metaTopLine = inlineDate
+    ? `${inlineDate} · ${practicum.className} · ${session.room}`
+    : `${practicum.className} · ${session.room}`;
 
   const badgeStyle = isOpen
     ? {
@@ -79,13 +92,14 @@ export function ScheduleListItem({
         {
           backgroundColor: cardBackground,
           borderColor: cardBorderColor,
-          borderWidth: cardBorderWidth,
           opacity: pressed ? 0.86 : 1,
         },
       ]}>
       <View style={styles.topRow}>
-        <Text numberOfLines={2} style={[styles.title, { color: theme.textPrimary }]}>
-          {practicum.name}
+        <Text
+          numberOfLines={1}
+          style={[styles.metaTop, { color: theme.textSecondary }]}>
+          {metaTopLine}
         </Text>
 
         <View
@@ -94,7 +108,6 @@ export function ScheduleListItem({
             {
               backgroundColor: badgeStyle.backgroundColor,
               borderColor: badgeStyle.borderColor,
-              borderWidth: isClosed ? 1 : 0,
             },
           ]}>
           <View
@@ -106,21 +119,15 @@ export function ScheduleListItem({
         </View>
       </View>
 
-      {showDate ? (
-        <Text numberOfLines={1} style={[styles.meta, { color: theme.textSecondary }]}>
-          {formatSessionDateDisplay(session.date)}
-        </Text>
-      ) : null}
+      <Text numberOfLines={2} style={[styles.title, { color: theme.textPrimary }]}>
+        {practicum.name}
+      </Text>
 
       {!hideTime ? (
-        <Text style={[styles.time, { color: theme.textPrimary }]}>
+        <Text numberOfLines={1} style={[styles.time, { color: theme.textPrimary }]}>
           {session.startTime}–{session.endTime} WIB
         </Text>
       ) : null}
-
-      <Text numberOfLines={1} style={[styles.meta, { color: theme.textSecondary }]}>
-        {practicum.className} · {session.room}
-      </Text>
 
       {resolvedAssistant ? (
         <Text numberOfLines={1} style={[styles.meta, { color: theme.textSecondary }]}>
@@ -134,27 +141,32 @@ export function ScheduleListItem({
 const styles = StyleSheet.create({
   card: {
     borderRadius: Radius.card,
+    borderWidth: 1,
     padding: Spacing.three,
-    gap: Spacing.half,
+    gap: Spacing.one,
   },
   topRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.two,
   },
-  title: {
-    ...Typography.cardTitle,
+  metaTop: {
+    ...Typography.caption,
     flex: 1,
     minWidth: 0,
+  },
+  title: {
+    ...Typography.cardTitle,
   },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     borderRadius: Radius.pill,
+    borderWidth: 1,
     paddingHorizontal: Spacing.two,
-    paddingVertical: 4,
+    paddingVertical: 3,
     flexShrink: 0,
   },
   statusDot: {
@@ -168,7 +180,6 @@ const styles = StyleSheet.create({
   },
   time: {
     ...Typography.label,
-    marginTop: Spacing.one,
     fontVariant: ['tabular-nums'],
   },
   meta: { ...Typography.caption },

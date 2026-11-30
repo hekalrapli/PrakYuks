@@ -10,9 +10,9 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
+import { DraggableModalSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadingState } from '@/components/ui/screen-state';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
@@ -78,7 +78,6 @@ function LabActivitySheetContent({
   userId,
 }: LabActivitySheetProps & { role: UserRole; userId: string }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { practicums, sessions, loading, error, retry } = usePracticumFeed(
     role,
     userId
@@ -137,18 +136,11 @@ function LabActivitySheetContent({
           style={[styles.backdrop, { backgroundColor: theme.overlay }]}
         />
 
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            Shadow.sheet,
-            {
-              backgroundColor: theme.background,
-              paddingBottom: Math.max(insets.bottom, Spacing.three),
-            },
-          ]}>
-          <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+        <DraggableModalSheet
+          backgroundColor={theme.background}
+          maxHeight="82%"
+          onClose={onClose}
+          paddingHorizontal={0}>
           <View style={styles.header}>
             <View style={styles.headerText}>
               <Text style={[styles.title, { color: theme.textPrimary }]}>
@@ -249,7 +241,7 @@ function LabActivitySheetContent({
               </>
             ) : null}
           </ScrollView>
-        </View>
+        </DraggableModalSheet>
       </View>
     </Modal>
   );

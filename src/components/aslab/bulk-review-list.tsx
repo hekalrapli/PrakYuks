@@ -9,10 +9,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
+import { DraggableModalSheet } from '@/components/ui/draggable-sheet';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import {
@@ -21,6 +21,7 @@ import {
   type BulkRowForKind,
 } from '@/lib/bulk-parser';
 import type { BulkCommitSummary } from '@/services/bulkInsertService';
+import { formatRupiah, parseIntegerInput } from '@/services/labService';
 import type {
   BulkInsertKind,
   BulkLabRowData,
@@ -117,7 +118,7 @@ const BulkReviewCardInner = <K extends BulkInsertKind>({
             fg: theme.error,
           }
         : {
-            label: 'Menunggu Review',
+            label: 'Belum Diperiksa',
             bg: theme.surfaceSubtle,
             fg: theme.textSecondary,
           };
@@ -162,9 +163,12 @@ const BulkReviewCardInner = <K extends BulkInsertKind>({
             />
             <FieldBadge
               label="Denda"
-              value={
-                data.late_fine_amount ? `Rp ${data.late_fine_amount}` : 'Kosong'
-              }
+              value={(() => {
+                if (!data.late_fine_amount) return 'Kosong';
+                const parsed = parseIntegerInput(data.late_fine_amount);
+                if (parsed === null) return `Rp ${data.late_fine_amount}`;
+                return parsed > 0 ? formatRupiah(parsed) : 'Tanpa denda';
+              })()}
               missing={!data.late_fine_amount}
             />
           </View>
@@ -241,104 +245,108 @@ const BulkReviewCardInner = <K extends BulkInsertKind>({
         </View>
       ) : null}
 
-      <View style={styles.rowActions}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Terima baris ${item.rowNumber}`}
-          accessibilityState={{ disabled: hasErrors || busy, selected: isAccepted }}
-          disabled={hasErrors || busy}
-          onPress={() => onToggleDecision(item.rowId, 'accepted')}
-          style={({ pressed }) => [
-            styles.rowActionBtn,
-            {
-              backgroundColor:
-                hasErrors
-                  ? theme.disabledBg
-                  : isAccepted
-                    ? theme.success
-                    : theme.surfaceSubtle,
-              borderColor:
-                hasErrors
-                  ? theme.border
-                  : isAccepted
-                    ? theme.success
-                    : theme.border,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}>
-          <Text
-            style={[
-              styles.rowActionText,
+      <View style={styles.rowActionsStack}>
+        <View style={styles.rowActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Terima baris ${item.rowNumber}`}
+            accessibilityState={{ disabled: hasErrors || busy, selected: isAccepted }}
+            disabled={hasErrors || busy}
+            onPress={() => onToggleDecision(item.rowId, 'accepted')}
+            style={({ pressed }) => [
+              styles.rowActionBtn,
               {
-                color: hasErrors
-                  ? theme.disabledText
-                  : isAccepted
-                    ? theme.onPrimary
-                    : theme.textPrimary,
+                backgroundColor:
+                  hasErrors
+                    ? theme.disabledBg
+                    : isAccepted
+                      ? theme.success
+                      : theme.surfaceSubtle,
+                borderColor:
+                  hasErrors
+                    ? theme.border
+                    : isAccepted
+                      ? theme.success
+                      : theme.border,
+                opacity: pressed ? 0.8 : 1,
               },
             ]}>
-            {isAccepted ? 'Diterima ✓' : 'Accept'}
-          </Text>
-        </Pressable>
+            <Text
+              style={[
+                styles.rowActionText,
+                {
+                  color: hasErrors
+                    ? theme.disabledText
+                    : isAccepted
+                      ? theme.onPrimary
+                      : theme.textPrimary,
+                },
+              ]}>
+              {isAccepted ? 'Diterima ✓' : 'Terima'}
+            </Text>
+          </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Tolak baris ${item.rowNumber}`}
-          accessibilityState={{ disabled: busy, selected: isDenied }}
-          disabled={busy}
-          onPress={() => onToggleDecision(item.rowId, 'denied')}
-          style={({ pressed }) => [
-            styles.rowActionBtn,
-            {
-              backgroundColor: isDenied ? theme.error : theme.surfaceSubtle,
-              borderColor: isDenied ? theme.error : theme.border,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}>
-          <Text
-            style={[
-              styles.rowActionText,
-              { color: isDenied ? theme.onPrimary : theme.error },
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Tolak baris ${item.rowNumber}`}
+            accessibilityState={{ disabled: busy, selected: isDenied }}
+            disabled={busy}
+            onPress={() => onToggleDecision(item.rowId, 'denied')}
+            style={({ pressed }) => [
+              styles.rowActionBtn,
+              {
+                backgroundColor: isDenied ? theme.error : theme.surfaceSubtle,
+                borderColor: isDenied ? theme.error : theme.border,
+                opacity: pressed ? 0.8 : 1,
+              },
             ]}>
-            {isDenied ? 'Ditolak ✕' : 'Deny'}
-          </Text>
-        </Pressable>
+            <Text
+              style={[
+                styles.rowActionText,
+                { color: isDenied ? theme.onPrimary : theme.error },
+              ]}>
+              {isDenied ? 'Ditolak ✕' : 'Tolak'}
+            </Text>
+          </Pressable>
+        </View>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Edit baris ${item.rowNumber}`}
-          disabled={busy}
-          onPress={() => onEdit(item)}
-          style={({ pressed }) => [
-            styles.rowActionBtn,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}>
-          <Text style={[styles.rowActionText, { color: theme.primary }]}>
-            Edit
-          </Text>
-        </Pressable>
+        <View style={styles.rowActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Edit baris ${item.rowNumber}`}
+            disabled={busy}
+            onPress={() => onEdit(item)}
+            style={({ pressed }) => [
+              styles.rowActionBtn,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}>
+            <Text style={[styles.rowActionText, { color: theme.primary }]}>
+              Ubah data
+            </Text>
+          </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Hapus baris ${item.rowNumber}`}
-          disabled={busy}
-          onPress={() => onDelete(item.rowId)}
-          style={({ pressed }) => [
-            styles.rowActionBtn,
-            {
-              backgroundColor: theme.surface,
-              borderColor: theme.border,
-              opacity: pressed ? 0.8 : 1,
-            },
-          ]}>
-          <Text style={[styles.rowActionText, { color: theme.textSecondary }]}>
-            Hapus
-          </Text>
-        </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Hapus baris ${item.rowNumber}`}
+            disabled={busy}
+            onPress={() => onDelete(item.rowId)}
+            style={({ pressed }) => [
+              styles.rowActionBtn,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                opacity: pressed ? 0.8 : 1,
+              },
+            ]}>
+            <Text style={[styles.rowActionText, { color: theme.textSecondary }]}>
+              Hapus baris
+            </Text>
+          </Pressable>
+        </View>
       </View>
     </View>
   );
@@ -447,7 +455,7 @@ export function BulkReviewList<K extends BulkInsertKind>({
     <View style={styles.container}>
       <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
         <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-          Review Staging ({summary.total} baris)
+          Periksa Data ({summary.total} baris)
         </Text>
         <Text style={[styles.meta, { color: theme.textSecondary }]}>
           Sumber: {fileName}
@@ -483,7 +491,7 @@ export function BulkReviewList<K extends BulkInsertKind>({
         {validating ? (
           <View style={[styles.banner, { backgroundColor: theme.surfaceSubtle }]}>
             <Text style={[styles.bannerText, { color: theme.textSecondary }]}>
-              Memvalidasi baris dengan data Firebase…
+              Memeriksa kelengkapan data…
             </Text>
           </View>
         ) : null}
@@ -544,7 +552,7 @@ export function BulkReviewList<K extends BulkInsertKind>({
         <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
           <Text style={[styles.meta, { color: theme.textSecondary }]}>
             Semua baris telah diproses atau dihapus. Anda bisa menambah baris manual
-            atau memilih file CSV lain.
+            atau mengunggah daftar baru.
           </Text>
         </View>
       ) : (
@@ -584,10 +592,10 @@ export function BulkReviewList<K extends BulkInsertKind>({
                   commitSummary.failedCount > 0 ? theme.error : theme.success,
               },
             ]}>
-            Ringkasan Simpan Batch
+            Hasil Penyimpanan
           </Text>
           <Text style={[styles.meta, { color: theme.textPrimary }]}>
-            Tersimpan: {commitSummary.savedCount} · Diabaikan (Ditolak/Menunggu):{' '}
+            Tersimpan: {commitSummary.savedCount} · Diabaikan (Ditolak/Belum diperiksa):{' '}
             {commitSummary.skippedCount} · Gagal: {commitSummary.failedCount}
           </Text>
           {commitSummary.errorMessages.map((msg, idx) => (
@@ -605,15 +613,15 @@ export function BulkReviewList<K extends BulkInsertKind>({
           </Text>
         ) : summary.accepted === 0 ? (
           <Text style={[styles.meta, { color: theme.textSecondary }]}>
-            Tandai minimal satu baris valid sebagai Accept untuk menyimpan ke
-            Firestore. Baris Deny akan diabaikan.
+            Pilih Terima pada minimal satu data yang valid untuk menyimpan. Data yang
+            ditolak akan diabaikan.
           </Text>
         ) : null}
 
         <AppButton
           label={
             saving
-              ? 'Menyimpan ke Firestore…'
+              ? 'Menyimpan data…'
               : `Simpan Data Diterima (${summary.accepted})`
           }
           disabled={!canSaveBatch}
@@ -671,7 +679,6 @@ function BulkRowEditModal<K extends BulkInsertKind>({
   onSave: (data: BulkRowForKind<K>) => void;
 }) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const initial =
     target.mode === 'edit' ? target.row.data : createEmptyDraft(kind);
 
@@ -702,7 +709,7 @@ function BulkRowEditModal<K extends BulkInsertKind>({
     Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
   const title =
     target.mode === 'edit'
-      ? `Edit Baris #${target.row.rowNumber}`
+      ? `Ubah Data Baris #${target.row.rowNumber}`
       : 'Tambah Baris Baru';
 
   const handleConfirm = () => {
@@ -740,17 +747,11 @@ function BulkRowEditModal<K extends BulkInsertKind>({
           onPress={onClose}
           style={[styles.modalBackdrop, { backgroundColor: theme.overlay }]}
         />
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.modalSheet,
-            Shadow.sheet,
-            {
-              backgroundColor: theme.background,
-              paddingBottom: Math.max(insets.bottom, Spacing.three),
-            },
-          ]}>
-          <View style={[styles.modalHandle, { backgroundColor: theme.borderStrong }]} />
+        <DraggableModalSheet
+          backgroundColor={theme.background}
+          maxHeight="88%"
+          onClose={onClose}
+          style={styles.modalSheet}>
           <View style={styles.modalHeader}>
             <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
               {title}
@@ -815,7 +816,7 @@ function BulkRowEditModal<K extends BulkInsertKind>({
                   required
                 />
                 <AppTextField
-                  label="Grace period (menit)"
+                  label="Batas toleransi terlambat (menit)"
                   value={labDraft.grace_period_minutes}
                   onChangeText={(val) =>
                     setLabDraft((c) => ({ ...c, grace_period_minutes: val }))
@@ -884,7 +885,7 @@ function BulkRowEditModal<K extends BulkInsertKind>({
               <AppButton label="Simpan baris" onPress={handleConfirm} />
             </View>
           </View>
-        </View>
+        </DraggableModalSheet>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -984,15 +985,17 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   errorText: { ...Typography.caption },
-  rowActions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  rowActionsStack: {
     gap: Spacing.two,
     marginTop: Spacing.one,
   },
+  rowActions: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
   rowActionBtn: {
     flex: 1,
-    minWidth: 72,
+    minWidth: 0,
     minHeight: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,

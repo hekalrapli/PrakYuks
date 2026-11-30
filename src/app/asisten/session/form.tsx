@@ -1,5 +1,6 @@
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { SymbolView } from 'expo-symbols';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -9,11 +10,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CalendarDateModal } from '@/components/attendance/calendar-date-modal';
+import { TimePickerModal } from '@/components/attendance/time-picker-modal';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { useToast } from '@/components/ui/toast-provider';
@@ -22,6 +25,8 @@ import { useLaboratories } from '@/hooks/use-laboratories';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useSessionDetail } from '@/hooks/use-session-detail';
 import { useTheme } from '@/hooks/use-theme';
+import type { ScheduleDateIndicator } from '@/lib/schedule-organizer';
+import { formatTimestampDisplay, parseSessionDate } from '@/lib/session-date';
 import {
   createSession,
   updateSession,
@@ -32,10 +37,23 @@ import { useAuth } from '@/store/auth-context';
 
 type FieldKey = keyof SessionInput;
 
+const DEFAULT_SESSION_DURATION_MINUTES = 100; // 1 jam 40 menit (standar 2 SKS praktikum)
+
+function addMinutesToTime(hhmm: string, deltaMinutes: number): string {
+  const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) {
+    return '09:40';
+  }
+  const total = Number(match[1]) * 60 + Number(match[2]) + deltaMinutes;
+  const clamped = Math.min(23 * 60 + 55, Math.max(0, total));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export default function SessionFormScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { showToast } = useToast();
   const { practicumId: initialPracticumId, sessionId } = useLocalSearchParams<{
@@ -67,6 +85,10 @@ export default function SessionFormScreen() {
   const [touched, setTouched] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [activeTimePicker, setActiveTimePicker] = useState<'start' | 'end' | null>(
+    null
+  );
   const initializedRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -80,6 +102,32 @@ export default function SessionFormScreen() {
       initializedRef.current = true;
     }
   }, [isEditing, detail.session]);
+
+  // Penanda tanggal yang sudah memiliki jadwal agar Asprak mudah menghindari bentrok.
+  const sessionDateIndicators = useMemo(() => {
+    const indicators: Record<number, ScheduleDateIndicator> = {};
+    feed.sessions.forEach((session) => {
+      const ms = parseSessionDate(session.date);
+      if (!Number.isFinite(ms)) {
+        return;
+      }
+      const prev = indicators[ms];
+      if (session.status === 'open' || !prev) {
+        indicators[ms] = session.status;
+      } else if (session.status === 'upcoming' && prev === 'closed') {
+        indicators[ms] = 'upcoming';
+      }
+    });
+    return indicators;
+  }, [feed.sessions]);
+
+  const selectedDateMs = useMemo(() => {
+    if (!date.trim()) {
+      return null;
+    }
+    const parsed = parseSessionDate(date);
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [date]);
 
   const screenTitle = isEditing ? 'Ubah Sesi' : 'Tambah Sesi';
 
@@ -146,10 +194,10 @@ export default function SessionFormScreen() {
       <DetailScreen title={screenTitle}>
         <View style={styles.fallback}>
           <EmptyState
-            title="Belum ada praktikum"
-            description="Tambahkan praktikum terlebih dahulu sebelum membuat jadwal sesi."
-            actionLabel="Tambah praktikum"
-            onAction={() => router.replace('/asisten/practicum/form')}
+            title="Belum ada kelas ditugaskan"
+            description="Anda belum ditugaskan pada kelas praktikum mana pun. Hubungi Aslab untuk penugasan kelas."
+            actionLabel="Kembali ke jadwal"
+            onAction={() => router.replace('/asisten')}
           />
         </View>
       </DetailScreen>
@@ -175,6 +223,27 @@ export default function SessionFormScreen() {
 
   const markTouched = (field: FieldKey) => {
     setTouched((curr) => ({ ...curr, [field]: true }));
+  };
+
+  const handleSelectDateFromCalendar = (midnightMs: number | null) => {
+    if (midnightMs !== null) {
+      setDate(formatTimestampDisplay(midnightMs));
+      markTouched('date');
+    }
+  };
+
+  const handleSelectStartTime = (picked: string) => {
+    setStartTime(picked);
+    markTouched('startTime');
+    if (!endTime || endTime <= picked) {
+      setEndTime(addMinutesToTime(picked, DEFAULT_SESSION_DURATION_MINUTES));
+      markTouched('endTime');
+    }
+  };
+
+  const handleSelectEndTime = (picked: string) => {
+    setEndTime(picked);
+    markTouched('endTime');
   };
 
   const handleSubmit = async () => {
@@ -226,21 +295,16 @@ export default function SessionFormScreen() {
     }
   };
 
+  const dateError = touched.date ? errors.date : undefined;
+  const startError = touched.startTime ? errors.startTime : undefined;
+  const endError = touched.endTime ? errors.endTime : undefined;
+
   return (
     <DetailScreen title={screenTitle}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}>
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: theme.background,
-              paddingBottom: Math.max(insets.bottom, Spacing.two),
-            },
-          ]}>
-          <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+        <DraggableDetailSheet enabled={!submitting}>
           <ScrollView
             style={styles.flex}
             contentContainerStyle={styles.content}
@@ -299,47 +363,186 @@ export default function SessionFormScreen() {
             ) : null}
 
             <View style={styles.fields}>
-              <AppTextField
-                label="Tanggal sesi"
-                placeholder="Contoh: Senin, 26 Okt 2026"
-                value={date}
-                onChangeText={setDate}
-                onBlur={() => markTouched('date')}
-                error={touched.date ? errors.date : undefined}
-                helper="8–30 karakter (mis. Senin, 26 Okt 2026)."
-                maxLength={30}
-                required
-                editable={!submitting}
-              />
+              {/* Tanggal sesi — pilih dari kalender */}
+              <View style={styles.fieldGroup}>
+                <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
+                  Tanggal sesi *
+                </Text>
+                <Pressable
+                  accessibilityLabel="Pilih tanggal sesi dari kalender"
+                  accessibilityRole="button"
+                  disabled={submitting}
+                  onPress={() => {
+                    markTouched('date');
+                    setCalendarOpen(true);
+                  }}
+                  style={({ pressed }) => [
+                    styles.selectorField,
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor: dateError
+                        ? theme.error
+                        : date
+                          ? theme.borderStrong
+                          : theme.border,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}>
+                  <SymbolView
+                    name={{
+                      ios: 'calendar',
+                      android: 'calendar_today',
+                      web: 'calendar_today',
+                    }}
+                    size={19}
+                    tintColor={date ? theme.primary : theme.textTertiary}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.selectorText,
+                      {
+                        color: date ? theme.textPrimary : theme.textTertiary,
+                        fontWeight: date ? '600' : '400',
+                      },
+                    ]}>
+                    {date || 'Pilih tanggal di kalender'}
+                  </Text>
+                  <SymbolView
+                    name={{
+                      ios: 'chevron.down',
+                      android: 'keyboard_arrow_down',
+                      web: 'keyboard_arrow_down',
+                    }}
+                    size={18}
+                    tintColor={theme.textSecondary}
+                  />
+                </Pressable>
+                {dateError ? (
+                  <Text style={[styles.fieldError, { color: theme.error }]}>
+                    {dateError}
+                  </Text>
+                ) : (
+                  <Text style={[styles.fieldHelper, { color: theme.textSecondary }]}>
+                    Ketuk untuk membuka kalender dan memilih tanggal sesi.
+                  </Text>
+                )}
+              </View>
 
+              {/* Jam mulai & Jam selesai — pilih dari TimePickerModal */}
               <View style={styles.timeRow}>
-                <View style={styles.flex}>
-                  <AppTextField
-                    label="Jam mulai"
-                    placeholder="08:00"
-                    value={startTime}
-                    onChangeText={setStartTime}
-                    onBlur={() => markTouched('startTime')}
-                    error={touched.startTime ? errors.startTime : undefined}
-                    helper="Format HH:mm"
-                    maxLength={5}
-                    required
-                    editable={!submitting}
-                  />
+                <View style={[styles.flex, styles.fieldGroup]}>
+                  <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
+                    Jam mulai *
+                  </Text>
+                  <Pressable
+                    accessibilityLabel="Pilih jam mulai sesi"
+                    accessibilityRole="button"
+                    disabled={submitting}
+                    onPress={() => {
+                      markTouched('startTime');
+                      setActiveTimePicker('start');
+                    }}
+                    style={({ pressed }) => [
+                      styles.selectorField,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: startError
+                          ? theme.error
+                          : startTime
+                            ? theme.borderStrong
+                            : theme.border,
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                    ]}>
+                    <SymbolView
+                      name={{
+                        ios: 'clock',
+                        android: 'schedule',
+                        web: 'schedule',
+                      }}
+                      size={18}
+                      tintColor={startTime ? theme.primary : theme.textTertiary}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.selectorText,
+                        styles.timeValue,
+                        {
+                          color: startTime ? theme.textPrimary : theme.textTertiary,
+                          fontWeight: startTime ? '600' : '400',
+                        },
+                      ]}>
+                      {startTime || '08:00'}
+                    </Text>
+                  </Pressable>
+                  {startError ? (
+                    <Text style={[styles.fieldError, { color: theme.error }]}>
+                      {startError}
+                    </Text>
+                  ) : (
+                    <Text style={[styles.fieldHelper, { color: theme.textSecondary }]}>
+                      Waktu WIB
+                    </Text>
+                  )}
                 </View>
-                <View style={styles.flex}>
-                  <AppTextField
-                    label="Jam selesai"
-                    placeholder="09:40"
-                    value={endTime}
-                    onChangeText={setEndTime}
-                    onBlur={() => markTouched('endTime')}
-                    error={touched.endTime ? errors.endTime : undefined}
-                    helper="Harus > jam mulai"
-                    maxLength={5}
-                    required
-                    editable={!submitting}
-                  />
+
+                <View style={[styles.flex, styles.fieldGroup]}>
+                  <Text style={[styles.fieldLabel, { color: theme.textPrimary }]}>
+                    Jam selesai *
+                  </Text>
+                  <Pressable
+                    accessibilityLabel="Pilih jam selesai sesi"
+                    accessibilityRole="button"
+                    disabled={submitting}
+                    onPress={() => {
+                      markTouched('endTime');
+                      setActiveTimePicker('end');
+                    }}
+                    style={({ pressed }) => [
+                      styles.selectorField,
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: endError
+                          ? theme.error
+                          : endTime
+                            ? theme.borderStrong
+                            : theme.border,
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                    ]}>
+                    <SymbolView
+                      name={{
+                        ios: 'clock',
+                        android: 'schedule',
+                        web: 'schedule',
+                      }}
+                      size={18}
+                      tintColor={endTime ? theme.primary : theme.textTertiary}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.selectorText,
+                        styles.timeValue,
+                        {
+                          color: endTime ? theme.textPrimary : theme.textTertiary,
+                          fontWeight: endTime ? '600' : '400',
+                        },
+                      ]}>
+                      {endTime || '09:40'}
+                    </Text>
+                  </Pressable>
+                  {endError ? (
+                    <Text style={[styles.fieldError, { color: theme.error }]}>
+                      {endError}
+                    </Text>
+                  ) : (
+                    <Text style={[styles.fieldHelper, { color: theme.textSecondary }]}>
+                      Harus {'>'} jam mulai
+                    </Text>
+                  )}
                 </View>
               </View>
 
@@ -359,7 +562,7 @@ export default function SessionFormScreen() {
               <View style={styles.practicumPicker}>
                 <View style={styles.labPickerHeader}>
                   <Text style={[styles.pickerLabel, { color: theme.textPrimary }]}>
-                    Lokasi lab geofence (opsional)
+                    Lokasi laboratorium (opsional)
                   </Text>
                 </View>
 
@@ -423,7 +626,7 @@ export default function SessionFormScreen() {
                           styles.pickerSub,
                           { color: theme.textSecondary },
                         ]}>
-                        Sesi tidak ditautkan ke titik geofence lab
+                        Sesi tidak ditautkan ke lokasi laboratorium tertentu
                       </Text>
                     </Pressable>
 
@@ -495,8 +698,34 @@ export default function SessionFormScreen() {
               />
             </View>
           </View>
-        </View>
+        </DraggableDetailSheet>
       </KeyboardAvoidingView>
+
+      <CalendarDateModal
+        visible={calendarOpen}
+        mode="pick"
+        title="Pilih Tanggal Sesi"
+        selectedDateMs={selectedDateMs}
+        dateIndicators={sessionDateIndicators}
+        onSelectDate={handleSelectDateFromCalendar}
+        onClose={() => setCalendarOpen(false)}
+      />
+
+      <TimePickerModal
+        visible={activeTimePicker === 'start'}
+        title="Pilih Jam Mulai"
+        value={startTime || '08:00'}
+        onSelect={handleSelectStartTime}
+        onClose={() => setActiveTimePicker(null)}
+      />
+
+      <TimePickerModal
+        visible={activeTimePicker === 'end'}
+        title="Pilih Jam Selesai"
+        value={endTime || (startTime ? addMinutesToTime(startTime, DEFAULT_SESSION_DURATION_MINUTES) : '09:40')}
+        onSelect={handleSelectEndTime}
+        onClose={() => setActiveTimePicker(null)}
+      />
     </DetailScreen>
   );
 }
@@ -504,22 +733,9 @@ export default function SessionFormScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   fallback: { flex: 1, justifyContent: 'center', padding: Spacing.three },
-  sheet: {
-    flex: 1,
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    overflow: 'hidden',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginTop: Spacing.two,
-  },
   content: {
     padding: Spacing.three,
+    paddingTop: Spacing.one,
     paddingBottom: Spacing.four,
     gap: Spacing.four,
     maxWidth: 560,
@@ -553,6 +769,27 @@ const styles = StyleSheet.create({
     padding: Spacing.two,
   },
   fields: { gap: Spacing.three },
+  fieldGroup: { gap: Spacing.one },
+  fieldLabel: { ...Typography.label },
+  selectorField: {
+    minHeight: 52,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  selectorText: {
+    ...Typography.body,
+    flex: 1,
+    minWidth: 0,
+  },
+  timeValue: {
+    fontVariant: ['tabular-nums'],
+  },
+  fieldHelper: { ...Typography.caption },
+  fieldError: { ...Typography.caption, fontWeight: '600' },
   timeRow: { flexDirection: 'row', gap: Spacing.two },
   errorPanel: {
     borderRadius: Radius.lg,

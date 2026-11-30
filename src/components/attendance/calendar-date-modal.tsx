@@ -1,10 +1,10 @@
 import { SymbolView } from 'expo-symbols';
 import { useMemo, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
-import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
+import { DraggableModalSheet } from '@/components/ui/draggable-sheet';
+import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { ScheduleDateIndicator } from '@/lib/schedule-organizer';
 import {
@@ -13,23 +13,29 @@ import {
 } from '@/lib/session-date';
 
 const WEEKDAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'] as const;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface CalendarDateModalProps {
   visible: boolean;
   selectedDateMs: number | null;
-  dateIndicators: Record<number, ScheduleDateIndicator>;
+  dateIndicators?: Record<number, ScheduleDateIndicator>;
+  /** `'filter'` menampilkan opsi "Semua tanggal"; `'pick'` untuk memilih tanggal formulir (Hari ini / Besok). */
+  mode?: 'filter' | 'pick';
+  title?: string;
   onSelectDate: (midnightMs: number | null) => void;
   onClose: () => void;
 }
 
 /**
- * Bottom sheet kalender bulanan murni React Native (tanpa dependensi native baru).
- * Menandai tanggal yang memiliki jadwal praktikum dengan titik warna sesuai status.
+ * Bottom sheet kalender bulanan murni React Native dengan pegangan tarik-untuk-tutup.
+ * Mendukung mode filter jadwal maupun mode pilih tanggal saat menambah/mengubah sesi.
  */
 export function CalendarDateModal({
   visible,
   selectedDateMs,
-  dateIndicators,
+  dateIndicators = {},
+  mode = 'filter',
+  title,
   onSelectDate,
   onClose,
 }: CalendarDateModalProps) {
@@ -45,15 +51,17 @@ export function CalendarDateModal({
         <Pressable
           accessibilityLabel="Tutup kalender tanggal"
           onPress={onClose}
-          style={StyleSheet.absoluteFill}
+          style={styles.backdrop}
         />
 
         {visible ? (
           <CalendarSheetContent
             dateIndicators={dateIndicators}
+            mode={mode}
             onClose={onClose}
             onSelectDate={onSelectDate}
             selectedDateMs={selectedDateMs}
+            title={title}
           />
         ) : null}
       </View>
@@ -94,13 +102,15 @@ function buildMonthRows(year: number, monthIndex: number): CalendarCell[][] {
 
 function CalendarSheetContent({
   selectedDateMs,
-  dateIndicators,
+  dateIndicators = {},
+  mode = 'filter',
+  title,
   onSelectDate,
   onClose,
 }: Omit<CalendarDateModalProps, 'visible'>) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const [todayMs] = useState<number>(() => getStartOfDayTimestamp(new Date()));
+  const tomorrowMs = todayMs + DAY_MS;
 
   const [viewMonth, setViewMonth] = useState<{ year: number; month: number }>(() => {
     const base = new Date(selectedDateMs ?? todayMs);
@@ -111,6 +121,10 @@ function CalendarSheetContent({
     () => buildMonthRows(viewMonth.year, viewMonth.month),
     [viewMonth.year, viewMonth.month]
   );
+
+  const hasIndicators = Object.keys(dateIndicators).length > 0;
+  const resolvedTitle =
+    title ?? (mode === 'pick' ? 'Pilih Tanggal Sesi' : 'Filter Tanggal');
 
   const handlePrevMonth = () => {
     setViewMonth((prev) =>
@@ -147,21 +161,10 @@ function CalendarSheetContent({
   };
 
   return (
-    <View
-      accessibilityViewIsModal
-      style={[
-        styles.sheet,
-        Shadow.sheet,
-        {
-          backgroundColor: theme.surface,
-          paddingBottom: Math.max(insets.bottom, Spacing.three),
-        },
-      ]}>
-      <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+    <DraggableModalSheet onClose={onClose} style={styles.sheet}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: theme.textPrimary }]}>
-          Filter Tanggal
+          {resolvedTitle}
         </Text>
         <Pressable
           accessibilityLabel="Tutup"
@@ -298,11 +301,13 @@ function CalendarSheetContent({
         ))}
       </View>
 
-      <View style={[styles.legend, { backgroundColor: theme.surfaceSubtle }]}>
-        <LegendItem color={theme.success} label="Dibuka" />
-        <LegendItem color={theme.link} label="Mendatang" />
-        <LegendItem color={theme.textTertiary} label="Selesai" />
-      </View>
+      {mode === 'filter' || hasIndicators ? (
+        <View style={[styles.legend, { backgroundColor: theme.surfaceSubtle }]}>
+          <LegendItem color={theme.success} label="Dibuka" />
+          <LegendItem color={theme.link} label="Mendatang" />
+          <LegendItem color={theme.textTertiary} label="Selesai" />
+        </View>
+      ) : null}
 
       <View style={styles.footerActions}>
         <View style={styles.footerBtn}>
@@ -313,14 +318,22 @@ function CalendarSheetContent({
           />
         </View>
         <View style={styles.footerBtn}>
-          <AppButton
-            label="Semua tanggal"
-            onPress={() => handlePick(null)}
-            variant={selectedDateMs !== null ? 'primary' : 'secondary'}
-          />
+          {mode === 'pick' ? (
+            <AppButton
+              label="Besok"
+              onPress={() => handlePick(tomorrowMs)}
+              variant="secondary"
+            />
+          ) : (
+            <AppButton
+              label="Semua tanggal"
+              onPress={() => handlePick(null)}
+              variant={selectedDateMs !== null ? 'primary' : 'secondary'}
+            />
+          )}
         </View>
       </View>
-    </View>
+    </DraggableModalSheet>
   );
 }
 
@@ -340,21 +353,15 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     alignItems: 'center',
   },
-  sheet: {
-    width: '100%',
-    maxWidth: 560,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    paddingHorizontal: Spacing.three,
-    paddingTop: Spacing.two,
-    gap: Spacing.two,
+  backdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginBottom: Spacing.one,
+  sheet: {
+    gap: Spacing.two,
   },
   header: {
     flexDirection: 'row',

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { SurfaceGradient } from './orange-gradient';
 
 type TabBarProps = Parameters<
   NonNullable<React.ComponentProps<typeof import('expo-router').Tabs>['tabBar']>
@@ -10,12 +11,35 @@ type TabBarProps = Parameters<
 
 const ICONS: Record<string, SymbolViewProps['name']> = {
   index: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' },
+  dashboard: { ios: 'square.grid.2x2', android: 'dashboard', web: 'dashboard' },
+  kelas: { ios: 'book.closed', android: 'menu_book', web: 'menu_book' },
+  sesi: { ios: 'list.bullet.rectangle', android: 'event_note', web: 'event_note' },
   labs: { ios: 'building.2', android: 'science', web: 'science' },
   manage: { ios: 'square.grid.2x2', android: 'grid_view', web: 'grid_view' },
   maps: { ios: 'map', android: 'map', web: 'map' },
   history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
   profile: { ios: 'person.crop.circle', android: 'person', web: 'person' },
 };
+
+function resolveTabIcon(routeName: string, label: string): SymbolViewProps['name'] {
+  const normalizedLabel = label.toLowerCase();
+  if (routeName === 'index' && normalizedLabel === 'dashboard') {
+    return ICONS.dashboard;
+  }
+  if (routeName === 'manage' && normalizedLabel === 'sesi') {
+    return ICONS.sesi;
+  }
+  if (routeName === 'manage' && normalizedLabel === 'kelas') {
+    return ICONS.kelas;
+  }
+  return (
+    ICONS[routeName] ?? {
+      ios: 'circle',
+      android: 'circle',
+      web: 'circle',
+    }
+  );
+}
 
 /**
  * Bottom navigation berupa pill koral melayang.
@@ -37,6 +61,7 @@ export function AppTabBar({ state, descriptors, navigateToTab, insets }: TabBarP
         },
       ]}>
       <View style={[styles.pill, Shadow.floating, { backgroundColor: theme.accent }]}>
+        <SurfaceGradient borderRadius={Radius.pill} variant="pill" />
         {state.routes.map((route, index) => {
           const options = descriptors[route.key]?.options;
           const label =
@@ -55,13 +80,7 @@ export function AppTabBar({ state, descriptors, navigateToTab, insets }: TabBarP
               style={styles.item}>
               <View style={[styles.itemInner, isCompact && styles.itemInnerCompact]}>
                 <SymbolView
-                  name={
-                    ICONS[route.name] ?? {
-                      ios: 'circle',
-                      android: 'circle',
-                      web: 'circle',
-                    }
-                  }
+                  name={resolveTabIcon(route.name, label)}
                   size={20}
                   tintColor={theme.onAccent}
                 />

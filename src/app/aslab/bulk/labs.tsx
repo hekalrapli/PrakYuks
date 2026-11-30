@@ -8,12 +8,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BulkCsvPanel } from '@/components/aslab/bulk-csv-panel';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
@@ -43,13 +43,12 @@ import type { BulkLabRowData, BulkParseResult } from '@/types/attendance';
 type InsertMode = 'single' | 'bulk';
 
 const MODE_OPTIONS: SegmentOption<InsertMode>[] = [
-  { value: 'single', label: 'Tambah Satuan' },
-  { value: 'bulk', label: 'Import Bulk' },
+  { value: 'single', label: 'Tambah Satu' },
+  { value: 'bulk', label: 'Tambah Sekaligus' },
 ];
 
 export default function AslabBulkLabsScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { showToast } = useToast();
   const { labs } = useLaboratories();
@@ -214,20 +213,11 @@ export default function AslabBulkLabsScreen() {
       : 'Masukkan bilangan bulat >= 0 (Rupiah).';
 
   return (
-    <DetailScreen title="Insert Laboratorium">
+    <DetailScreen title="Tambah Laboratorium">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}>
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: theme.background,
-              paddingBottom: Math.max(insets.bottom, Spacing.two),
-            },
-          ]}>
-          <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+        <DraggableDetailSheet enabled={!submitting}>
           <ScrollView
             style={styles.flex}
             contentContainerStyle={styles.content}
@@ -248,7 +238,7 @@ export default function AslabBulkLabsScreen() {
                 onChangeText={setCourseName}
                 onBlur={() => setCourseTouched(true)}
                 error={courseTouched || touched.courseName ? courseError : undefined}
-                helper="Wajib diisi sebelum menambah satuan atau import bulk."
+                helper="Wajib diisi sebelum menambahkan laboratorium."
                 maxLength={100}
                 required
                 editable={!submitting}
@@ -382,7 +372,7 @@ export default function AslabBulkLabsScreen() {
                 />
 
                 <AppTextField
-                  label="Batas keterlambatan / grace period (menit)"
+                  label="Batas toleransi terlambat (menit)"
                   placeholder="Contoh: 15"
                   value={gracePeriodMinutes}
                   onChangeText={setGracePeriodMinutes}
@@ -436,7 +426,7 @@ export default function AslabBulkLabsScreen() {
                 kind="labs"
                 contextReady={courseReady}
                 contextLabel={`Mata kuliah terpilih: ${trimmedCourse}`}
-                contextBlockedHint="Isi mata kuliah di atas terlebih dahulu sebelum memilih atau menyimpan file CSV."
+                contextBlockedHint="Isi mata kuliah di atas terlebih dahulu sebelum menambahkan daftar laboratorium."
                 parseResult={parseResult}
                 onParsed={setParseResult}
                 courseName={trimmedCourse}
@@ -445,7 +435,7 @@ export default function AslabBulkLabsScreen() {
               />
             )}
           </ScrollView>
-        </View>
+        </DraggableDetailSheet>
       </KeyboardAvoidingView>
     </DetailScreen>
   );

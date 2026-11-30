@@ -2,9 +2,10 @@ import { usePathname, useRouter } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Radius, Typography } from '@/constants/theme';
+import { Radius, Shadow, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/store/auth-context';
+import { AmbientTopGlow } from './orange-gradient';
 import { ScreenHeader } from './screen-header';
 import { ThemeToggle } from './theme-toggle';
 
@@ -46,8 +47,10 @@ export function TabScreen({ title, children }: { title: string; children: ReactN
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <AmbientTopGlow height={340} />
       <ScreenHeader
         title={title}
+        transparent
         left={
           <Pressable
             accessibilityLabel={
@@ -65,8 +68,15 @@ export function TabScreen({ title, children }: { title: string; children: ReactN
               pressed && !isOnProfile && { opacity: 0.72 },
             ]}>
             <View
-              style={[styles.avatar, { backgroundColor: theme.primarySoft }]}>
-              <Text style={[styles.initials, { color: theme.textPrimary }]}>
+              style={[
+                styles.avatar,
+                Shadow.soft,
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.primarySoft,
+                },
+              ]}>
+              <Text style={[styles.initials, { color: theme.primary }]}>
                 {initialsOf(profile?.name ?? '') || '—'}
               </Text>
             </View>
@@ -74,13 +84,14 @@ export function TabScreen({ title, children }: { title: string; children: ReactN
         }
         right={<ThemeToggle />}
       />
-      {children}
+      <View style={styles.content}>{children}</View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  content: { flex: 1 },
   avatarButton: {
     width: 44,
     height: 44,
@@ -91,6 +102,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: Radius.full,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },

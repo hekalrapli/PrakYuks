@@ -1,7 +1,7 @@
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
+import { DraggableModalSheet } from '@/components/ui/draggable-sheet';
+import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type { SchedulePracticumOption } from '@/lib/schedule-organizer';
 
@@ -26,7 +26,6 @@ export function PracticumPickerModal({
   onClose,
 }: PracticumPickerModalProps) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
 
   const handleChoose = (practicumId: string | null) => {
     onSelect(practicumId);
@@ -46,18 +45,11 @@ export function PracticumPickerModal({
           style={StyleSheet.absoluteFill}
         />
 
-        <View
-          accessibilityViewIsModal
-          style={[
-            styles.sheet,
-            Shadow.sheet,
-            {
-              backgroundColor: theme.surface,
-              paddingBottom: Math.max(insets.bottom, Spacing.three),
-            },
-          ]}>
-          <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+        <DraggableModalSheet
+          maxHeight="78%"
+          onClose={onClose}
+          style={styles.sheet}
+          visible={visible}>
           <View style={styles.header}>
             <Text style={[styles.title, { color: theme.textPrimary }]}>
               Pilih Praktikum
@@ -97,7 +89,7 @@ export function PracticumPickerModal({
               />
             ))}
           </ScrollView>
-        </View>
+        </DraggableModalSheet>
       </View>
     </Modal>
   );

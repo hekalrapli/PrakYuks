@@ -12,7 +12,7 @@ interface SessionDateHeaderProps {
 
 /**
  * Judul kelompok tanggal di daftar jadwal/riwayat.
- * Menggunakan latar solid agar tetap terbaca bersih saat `stickySectionHeadersEnabled`.
+ * Menggunakan latar transparan agar lapisan gradasi atas tetap menyatu mulus.
  */
 export function SessionDateHeader({
   date,
@@ -25,7 +25,7 @@ export function SessionDateHeader({
   const isTodayOrTomorrow = relativeLabel === 'Hari ini' || relativeLabel === 'Besok';
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
+    <View style={styles.container}>
       <View style={styles.leftRow}>
         {isOpenSection ? (
           <View style={[styles.openDot, { backgroundColor: theme.success }]} />

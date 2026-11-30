@@ -6,8 +6,10 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PaymentQuickLinksCard } from '@/components/payments/praktikan-payment-card';
 import { AppButton } from '@/components/ui/app-button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
+import { SurfaceGradient } from '@/components/ui/orange-gradient';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
+import { useLaboratories } from '@/hooks/use-laboratories';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { usePraktikanFines } from '@/hooks/use-praktikan-fines';
 import { useTheme } from '@/hooks/use-theme';
@@ -80,10 +82,21 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
   return (
     <>
       <ScrollView contentContainerStyle={styles.content}>
-      <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
+      <View
+        style={[
+          styles.card,
+          Shadow.soft,
+          { backgroundColor: theme.surface, borderColor: theme.border, borderWidth: 1 },
+        ]}>
+        <SurfaceGradient borderRadius={Radius.card} variant="softCard" />
         <View style={styles.identityRow}>
-          <View style={[styles.avatar, { backgroundColor: theme.primarySoft }]}>
-            <Text style={[styles.avatarLabel, { color: theme.textPrimary }]}>
+          <View
+            style={[
+              styles.avatar,
+              Shadow.soft,
+              { backgroundColor: theme.surface, borderColor: theme.primarySoft, borderWidth: 1.5 },
+            ]}>
+            <Text style={[styles.avatarLabel, { color: theme.primary }]}>
               {initialsOf(profile?.name ?? '') || '—'}
             </Text>
           </View>
@@ -106,7 +119,7 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
             isAslab
               ? 'Asisten Laboratorium (Aslab)'
               : isAsisten
-                ? 'Asisten pengampu'
+                ? 'Asisten Praktikum (Asprak)'
                 : 'Praktikan'
           }
         />
@@ -116,7 +129,7 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
         <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
         <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-            {isAsisten ? 'Praktikum yang Anda ampu' : 'Praktikum yang Anda ikuti'}
+            {isAsisten ? 'Kelas yang Anda ampu' : 'Praktikum yang Anda ikuti'}
           </Text>
           {!loading && !error ? (
             <Text style={[styles.sectionCount, { color: theme.textSecondary }]}>
@@ -164,7 +177,7 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
                 </View>
                 {canManagePracticum ? (
                   <Text style={[styles.manageLabel, { color: theme.link }]}>
-                    Kelola
+                    Lihat
                   </Text>
                 ) : null}
               </>
@@ -175,7 +188,7 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
                 <Pressable
                   key={practicum.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`Kelola ${practicum.name}`}
+                  accessibilityLabel={`Lihat kelas ${practicum.name}`}
                   onPress={() =>
                     router.push({
                       pathname: '/asisten/practicum/[practicumId]',
@@ -233,6 +246,8 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
         </View>
       ) : null}
 
+      {isAslab ? <AslabSummaryCard /> : null}
+
       {role === 'praktikan' ? (
         <PaymentQuickLinksCard
           actionableCount={fineSummary.actionableCount}
@@ -270,6 +285,75 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
         }}
       />
     </>
+  );
+}
+
+function AslabSummaryCard() {
+  const router = useRouter();
+  const theme = useTheme();
+  const { labs, loading } = useLaboratories();
+
+  const stats = useMemo(() => {
+    const uniqueStudents = new Set<string>();
+    const uniqueAssistants = new Set<string>();
+    labs.forEach((lab) => {
+      lab.studentIds.forEach((uid) => uniqueStudents.add(uid));
+      lab.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
+    });
+    return {
+      labCount: labs.length,
+      studentCount: uniqueStudents.size,
+      assistantCount: uniqueAssistants.size,
+    };
+  }, [labs]);
+
+  return (
+    <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
+      <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+        Ringkasan Laboratorium
+      </Text>
+      {loading ? (
+        <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+          Memuat data laboratorium…
+        </Text>
+      ) : (
+        <>
+          <View style={[styles.aslabStatStrip, { backgroundColor: theme.surfaceSubtle }]}>
+            <View style={styles.aslabStatItem}>
+              <Text style={[styles.aslabStatValue, { color: theme.textPrimary }]}>
+                {stats.labCount}
+              </Text>
+              <Text style={[styles.aslabStatLabel, { color: theme.textSecondary }]}>
+                Lab
+              </Text>
+            </View>
+            <View style={[styles.aslabStatDivider, { backgroundColor: theme.border }]} />
+            <View style={styles.aslabStatItem}>
+              <Text style={[styles.aslabStatValue, { color: theme.textPrimary }]}>
+                {stats.assistantCount}
+              </Text>
+              <Text style={[styles.aslabStatLabel, { color: theme.textSecondary }]}>
+                Asprak
+              </Text>
+            </View>
+            <View style={[styles.aslabStatDivider, { backgroundColor: theme.border }]} />
+            <View style={styles.aslabStatItem}>
+              <Text style={[styles.aslabStatValue, { color: theme.textPrimary }]}>
+                {stats.studentCount}
+              </Text>
+              <Text style={[styles.aslabStatLabel, { color: theme.textSecondary }]}>
+                Praktikan
+              </Text>
+            </View>
+          </View>
+          <AppButton
+            label="Buka Kelola Lab"
+            variant="secondary"
+            onPress={() => router.navigate('/aslab/labs')}
+          />
+        </>
+      )}
+    </View>
   );
 }
 
@@ -354,6 +438,29 @@ const styles = StyleSheet.create({
     marginTop: Spacing.one,
   },
   toggleText: { ...Typography.label },
+  aslabStatStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: Radius.md,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.one,
+    marginVertical: Spacing.one,
+  },
+  aslabStatItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  aslabStatValue: {
+    ...Typography.sectionTitle,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  aslabStatLabel: { ...Typography.caption },
+  aslabStatDivider: {
+    width: 1,
+    height: 28,
+  },
   actions: { marginTop: Spacing.one },
   version: { ...Typography.caption, textAlign: 'center' },
 });

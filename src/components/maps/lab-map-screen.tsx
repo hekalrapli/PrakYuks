@@ -170,7 +170,7 @@ export function LabMapScreen() {
                   Belum ada laboratorium
                 </Text>
                 <Text style={[styles.emptyBody, { color: theme.textSecondary }]}>
-                  Titik laboratorium akan muncul otomatis setelah asisten menambahkan
+                  Titik laboratorium akan muncul otomatis setelah aslab menambahkan
                   data laboratorium.
                 </Text>
                 <AppButton label="Muat ulang" onPress={retry} variant="secondary" />

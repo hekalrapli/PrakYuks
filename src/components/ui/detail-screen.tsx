@@ -3,10 +3,11 @@ import { StyleSheet, View } from 'react-native';
 
 import { useTheme } from '@/hooks/use-theme';
 import { DetailHeader } from './detail-header';
+import { SurfaceGradient } from './orange-gradient';
 
 /**
- * Kerangka layar detail: header koral + area konten. Sheet putih milik
- * layar (SessionDetail/AttendanceRecap) menimpa bagian bawah header.
+ * Kerangka layar detail: latar gradasi oranye-koral + header + area konten.
+ * Sheet milik layar menimpa bagian bawah header dan dapat ditarik ke bawah untuk menutup.
  */
 export function DetailScreen({
   title,
@@ -19,6 +20,7 @@ export function DetailScreen({
 
   return (
     <View style={[styles.container, { backgroundColor: theme.primary }]}>
+      <SurfaceGradient variant="header" />
       <DetailHeader title={title} />
       <View style={styles.body}>{children}</View>
     </View>

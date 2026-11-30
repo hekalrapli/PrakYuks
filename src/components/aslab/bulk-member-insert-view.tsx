@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -9,12 +9,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BulkCsvPanel } from '@/components/aslab/bulk-csv-panel';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
@@ -34,7 +34,7 @@ interface BulkMemberInsertViewProps {
 
 const COPY = {
   praktikan: {
-    title: 'Insert Praktikan ke Lab',
+    title: 'Tambah Praktikan ke Lab',
     targetRole: 'praktikan' as const,
     roleLabel: 'Praktikan',
     idLabel: 'NIM',
@@ -45,7 +45,7 @@ const COPY = {
     addedToast: 'ditambahkan ke laboratorium',
   },
   asprak: {
-    title: 'Insert Asprak ke Lab',
+    title: 'Tambah Asprak ke Lab',
     targetRole: 'asisten' as const,
     roleLabel: 'Asprak',
     idLabel: 'NIP',
@@ -58,19 +58,19 @@ const COPY = {
 };
 
 const MODE_OPTIONS: SegmentOption<InsertMode>[] = [
-  { value: 'single', label: 'Tambah Satuan' },
-  { value: 'bulk', label: 'Import Bulk' },
+  { value: 'single', label: 'Tambah Satu' },
+  { value: 'bulk', label: 'Tambah Sekaligus' },
 ];
 
 export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
   const router = useRouter();
+  const { labId: initialLabId } = useLocalSearchParams<{ labId?: string }>();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const copy = COPY[kind];
 
   const { labs, loading, error, retry } = useLaboratories();
-  const [selectedLabId, setSelectedLabId] = useState('');
+  const [selectedLabId, setSelectedLabId] = useState(initialLabId ?? '');
   const [mode, setMode] = useState<InsertMode>('single');
 
   const [keyword, setKeyword] = useState('');
@@ -197,16 +197,7 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}>
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: theme.background,
-              paddingBottom: Math.max(insets.bottom, Spacing.two),
-            },
-          ]}>
-          <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+        <DraggableDetailSheet>
           <ScrollView
             style={styles.flex}
             contentContainerStyle={styles.content}
@@ -365,7 +356,7 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
                 contextLabel={`Laboratorium tujuan: ${selectedLab.nama}`}
                 contextBlockedHint={
                   missingCourse
-                    ? 'Lengkapi mata kuliah laboratorium tujuan sebelum mengimpor anggota.'
+                    ? 'Lengkapi mata kuliah laboratorium tujuan sebelum menambahkan daftar anggota.'
                     : 'Pilih laboratorium tujuan terlebih dahulu.'
                 }
                 parseResult={parseResult}
@@ -374,7 +365,7 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
               />
             )}
           </ScrollView>
-        </View>
+        </DraggableDetailSheet>
       </KeyboardAvoidingView>
     </DetailScreen>
   );

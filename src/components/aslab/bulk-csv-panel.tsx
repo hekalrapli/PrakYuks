@@ -140,7 +140,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
           showToast(
             err instanceof Error
               ? err.message
-              : 'Gagal memvalidasi baris staging.',
+              : 'Gagal memeriksa data dari file.',
             'error'
           );
           stagingRowsRef.current = candidateRows;
@@ -183,7 +183,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
       showToast(`Template ${filename} siap`, 'success');
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Gagal mengunduh template CSV.',
+        err instanceof Error ? err.message : 'Gagal mengunduh format template.',
         'error'
       );
     } finally {
@@ -223,7 +223,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
       onParsed({
         ok: false,
         error:
-          err instanceof Error ? err.message : 'Gagal memproses file CSV.',
+          err instanceof Error ? err.message : 'Gagal memproses file daftar.',
         expectedColumns: [...columns],
       });
     } finally {
@@ -357,7 +357,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
 
       if (summary.savedCount > 0 && summary.failedCount === 0) {
         showToast(
-          `${summary.savedCount} data berhasil disimpan ke Firestore`,
+          `${summary.savedCount} data berhasil disimpan`,
           'success'
         );
       } else if (summary.savedCount > 0) {
@@ -370,7 +370,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
       }
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Gagal menyimpan data batch.',
+        err instanceof Error ? err.message : 'Gagal menyimpan data.',
         'error'
       );
     } finally {
@@ -383,10 +383,10 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
     <View style={styles.stack}>
       <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
         <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-          1. Unduh Template CSV
+          1. Unduh Format Daftar
         </Text>
         <Text style={[styles.meta, { color: theme.textSecondary }]}>
-          File: {spec.filename}
+          Nama file: {spec.filename}
         </Text>
         <View style={[styles.columnsBox, { backgroundColor: theme.surfaceSubtle }]}>
           <Text style={[styles.columnsLabel, { color: theme.textSecondary }]}>
@@ -397,7 +397,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
           </Text>
         </View>
         <AppButton
-          label={downloading ? 'Menyiapkan template…' : 'Unduh Template (.csv)'}
+          label={downloading ? 'Menyiapkan format…' : 'Unduh Format Template'}
           variant="secondary"
           loading={downloading}
           disabled={saving}
@@ -407,7 +407,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
 
       <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
         <Text style={[styles.cardTitle, { color: theme.textPrimary }]}>
-          2. Upload File CSV
+          2. Unggah Daftar Data
         </Text>
         <Text
           style={[
@@ -417,14 +417,14 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
           {contextReady ? contextLabel : contextBlockedHint}
         </Text>
         <AppButton
-          label={picking ? 'Membaca file…' : 'Pilih File CSV'}
+          label={picking ? 'Membaca file…' : 'Pilih File Daftar'}
           disabled={!contextReady || picking || saving}
           loading={picking}
           onPress={handlePickFile}
         />
         {parseResult ? (
           <AppButton
-            label="Reset hasil baca"
+            label="Ganti file lain"
             variant="secondary"
             disabled={picking || saving}
             onPress={handleReset}
@@ -439,7 +439,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
             { backgroundColor: theme.errorSoft, borderColor: theme.error },
           ]}>
           <Text style={[styles.alertTitle, { color: theme.error }]}>
-            File CSV Tidak Valid
+            Format File Tidak Sesuai
           </Text>
           <Text style={[styles.alertBody, { color: theme.error }]}>
             {parseResult.error}

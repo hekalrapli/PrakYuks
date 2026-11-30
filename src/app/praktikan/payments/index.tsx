@@ -10,10 +10,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaymentStatusBadge } from '@/components/payments/payment-status-badge';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/screen-state';
 import {
@@ -43,7 +43,6 @@ type PaymentFilter = 'all' | 'pending' | 'success' | 'failed';
 export default function PraktikanPaymentHistoryScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { transactions, counts, loading, refreshing, error, retry, refresh } =
     usePaymentHistory(profile?.uid);
@@ -75,16 +74,7 @@ export default function PraktikanPaymentHistoryScreen() {
 
   return (
     <DetailScreen title="Riwayat Pembayaran">
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+      <DraggableDetailSheet>
         {loading ? (
           <View style={styles.stateWrap}>
             <SkeletonCardList count={3} />
@@ -204,7 +194,7 @@ export default function PraktikanPaymentHistoryScreen() {
             )}
           />
         )}
-      </View>
+      </DraggableDetailSheet>
     </DetailScreen>
   );
 }

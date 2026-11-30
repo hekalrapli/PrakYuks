@@ -1,44 +1,51 @@
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ScheduleListItem } from '@/components/attendance/schedule-list-item';
 import { AppButton } from '@/components/ui/app-button';
-import { AppTextField } from '@/components/ui/app-text-field';
-import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
+import { SurfaceGradient } from '@/components/ui/orange-gradient';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
-import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
-import { useToast } from '@/components/ui/toast-provider';
+import {
+  SegmentedControl,
+  type SegmentOption,
+} from '@/components/ui/segmented-control';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumDetail } from '@/hooks/use-practicum-detail';
 import { useTheme } from '@/hooks/use-theme';
-import {
-  addPracticumParticipant,
-  deletePracticumCascade,
-  getPracticumDeleteSummary,
-  removePracticumParticipant,
-  searchPraktikanByNimOrEmail,
-} from '@/services/scheduleService';
+import { compareSessions } from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
-import type { UserProfile } from '@/types/auth';
+import type { SessionStatus } from '@/types/attendance';
 
-type ManageTab = 'info' | 'peserta';
+type ClassTab = 'sesi' | 'peserta';
 
-export default function PracticumManageScreen() {
+const STATUS_PRIORITY: Record<SessionStatus, number> = {
+  open: 0,
+  upcoming: 1,
+  closed: 2,
+};
+
+function initialsOf(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('');
+}
+
+/**
+ * Detail Kelas milik Asprak (read-only untuk profil kelas & peserta).
+ * Asprak fokus melihat daftar sesi, menambah sesi baru, dan membuka detail sesi
+ * untuk buka/pantau/tutup presensi. Distribusi peserta dikelola oleh Aslab.
+ */
+export default function AsistenClassDetailScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
-  const { showToast } = useToast();
   const { practicumId } = useLocalSearchParams<{ practicumId: string }>();
 
   const {
@@ -51,33 +58,28 @@ export default function PracticumManageScreen() {
     retry,
   } = usePracticumDetail(practicumId);
 
-  const [activeTab, setActiveTab] = useState<ManageTab>('info');
-  const [deleteSummary, setDeleteSummary] = useState<{
-    sessionCount: number;
-    attendanceCount: number;
-  } | null>(null);
-  const [checkingDelete, setCheckingDelete] = useState(false);
-  const [deletingPracticum, setDeletingPracticum] = useState(false);
+  const [activeTab, setActiveTab] = useState<ClassTab>('sesi');
 
-  const [searchKeyword, setSearchKeyword] = useState('');
-  const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<UserProfile[]>([]);
-  const [hasSearched, setHasSearched] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [addingUid, setAddingUid] = useState<string | null>(null);
-  const [participantToRemove, setParticipantToRemove] =
-    useState<UserProfile | null>(null);
-  const [removingParticipant, setRemovingParticipant] = useState(false);
-
-  const busyRef = useRef(false);
+  const sortedSessions = useMemo(() => {
+    return [...sessions].sort((a, b) => {
+      const rankDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+      if (a.status === 'closed') {
+        return compareSessions(b, a);
+      }
+      return compareSessions(a, b);
+    });
+  }, [sessions]);
 
   if (!practicumId) {
     return (
-      <DetailScreen title="Kelola Praktikum">
+      <DetailScreen title="Detail Kelas">
         <View style={styles.fallback}>
           <EmptyState
-            title="Praktikum tidak ditemukan"
-            description="Praktikum yang Anda cari tidak tersedia."
+            title="Kelas tidak ditemukan"
+            description="Kelas praktikum yang Anda cari tidak tersedia."
             actionLabel="Kembali ke jadwal"
             onAction={() => router.replace('/asisten')}
           />
@@ -88,9 +90,9 @@ export default function PracticumManageScreen() {
 
   if (loading) {
     return (
-      <DetailScreen title="Kelola Praktikum">
+      <DetailScreen title="Detail Kelas">
         <View style={styles.fallback}>
-          <LoadingState label="Memuat praktikum…" />
+          <LoadingState label="Memuat detail kelas…" />
         </View>
       </DetailScreen>
     );
@@ -98,7 +100,7 @@ export default function PracticumManageScreen() {
 
   if (error) {
     return (
-      <DetailScreen title="Kelola Praktikum">
+      <DetailScreen title="Detail Kelas">
         <View style={styles.fallback}>
           <ErrorState message={error} onRetry={retry} />
         </View>
@@ -108,11 +110,11 @@ export default function PracticumManageScreen() {
 
   if (!practicum) {
     return (
-      <DetailScreen title="Kelola Praktikum">
+      <DetailScreen title="Detail Kelas">
         <View style={styles.fallback}>
           <EmptyState
-            title="Praktikum tidak ditemukan"
-            description="Praktikum yang Anda cari tidak tersedia atau sudah dihapus."
+            title="Kelas tidak ditemukan"
+            description="Kelas praktikum tidak tersedia atau sudah dihapus oleh Aslab."
             actionLabel="Kembali ke jadwal"
             onAction={() => router.replace('/asisten')}
           />
@@ -128,209 +130,84 @@ export default function PracticumManageScreen() {
   }
 
   const studentIds = practicum.studentIds ?? [];
+  const activeCount = sessions.filter(
+    (s) => s.status === 'open' || s.status === 'upcoming'
+  ).length;
+  const closedCount = sessions.filter((s) => s.status === 'closed').length;
 
-  const tabOptions: SegmentOption<ManageTab>[] = [
-    { value: 'info', label: 'Sesi & Info', count: sessions.length },
+  const tabOptions: SegmentOption<ClassTab>[] = [
+    { value: 'sesi', label: 'Daftar Sesi', count: sessions.length },
     { value: 'peserta', label: 'Peserta', count: studentIds.length },
   ];
 
-  const handleRequestDeletePracticum = async () => {
-    if (checkingDelete || busyRef.current) {
-      return;
-    }
-
-    setCheckingDelete(true);
-    try {
-      const summary = await getPracticumDeleteSummary(practicum.id);
-      setDeleteSummary(summary);
-    } catch (err) {
-      showToast(
-        err instanceof Error
-          ? err.message
-          : 'Gagal memeriksa data sesi praktikum.',
-        'error'
-      );
-    } finally {
-      setCheckingDelete(false);
-    }
-  };
-
-  const handleConfirmDeletePracticum = async () => {
-    if (busyRef.current) {
-      return;
-    }
-
-    busyRef.current = true;
-    setDeletingPracticum(true);
-    try {
-      await deletePracticumCascade(practicum.id);
-      setDeleteSummary(null);
-      showToast('Praktikum dan seluruh sesinya berhasil dihapus', 'success');
-      router.replace('/asisten/manage');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal menghapus praktikum.',
-        'error'
-      );
-    } finally {
-      busyRef.current = false;
-      setDeletingPracticum(false);
-    }
-  };
-
-  const handleSearchPraktikan = async () => {
-    const trimmed = searchKeyword.trim();
-    if (!trimmed) {
-      setSearchError('Masukkan NIM atau email praktikan.');
-      return;
-    }
-
-    setSearching(true);
-    setSearchError(null);
-    setHasSearched(true);
-    try {
-      const results = await searchPraktikanByNimOrEmail(trimmed);
-      setSearchResults(results);
-    } catch (err) {
-      setSearchError(
-        err instanceof Error ? err.message : 'Gagal mencari akun praktikan.'
-      );
-      setSearchResults([]);
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const handleAddParticipant = async (user: UserProfile) => {
-    if (busyRef.current) {
-      return;
-    }
-
-    if (studentIds.includes(user.uid)) {
-      showToast('Praktikan ini sudah terdaftar sebagai peserta.', 'error');
-      return;
-    }
-
-    busyRef.current = true;
-    setAddingUid(user.uid);
-    try {
-      await addPracticumParticipant(practicum.id, user.uid);
-      showToast(`${user.name} ditambahkan sebagai peserta`, 'success');
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal menambahkan peserta.',
-        'error'
-      );
-    } finally {
-      busyRef.current = false;
-      setAddingUid(null);
-    }
-  };
-
-  const handleConfirmRemoveParticipant = async () => {
-    if (!participantToRemove || busyRef.current) {
-      return;
-    }
-
-    busyRef.current = true;
-    setRemovingParticipant(true);
-    try {
-      await removePracticumParticipant(practicum.id, participantToRemove.uid);
-      showToast(
-        `${participantToRemove.name} dihapus dari peserta praktikum`,
-        'success'
-      );
-      setParticipantToRemove(null);
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal menghapus peserta.',
-        'error'
-      );
-    } finally {
-      busyRef.current = false;
-      setRemovingParticipant(false);
-    }
-  };
-
-  const deleteWarningMessage = deleteSummary
-    ? deleteSummary.attendanceCount > 0
-      ? `PERINGATAN: Praktikum "${practicum.name}" memiliki ${deleteSummary.sessionCount} sesi dan ${deleteSummary.attendanceCount} data kehadiran tercatat. Menghapus praktikum akan ikut menghapus seluruh sesi dan data terkait secara permanen.`
-      : `Praktikum "${practicum.name}" beserta ${deleteSummary.sessionCount} sesi di dalamnya akan dihapus secara permanen.`
-    : '';
-
   return (
-    <DetailScreen title="Kelola Praktikum">
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+    <DetailScreen title="Detail Kelas">
+      <DraggableDetailSheet>
         <View style={styles.tabsWrap}>
-          <SegmentedControl<ManageTab>
+          <SegmentedControl<ClassTab>
             options={tabOptions}
             value={activeTab}
             onChange={setActiveTab}
           />
         </View>
 
-        {activeTab === 'info' ? (
+        {activeTab === 'sesi' ? (
           <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
             <View
               style={[
-                styles.card,
+                styles.heroCard,
                 Shadow.soft,
-                { backgroundColor: theme.surface },
+                { backgroundColor: theme.surface, borderColor: theme.border },
               ]}>
+              <SurfaceGradient borderRadius={Radius.card} variant="softCard" />
+              <View
+                style={[styles.classPill, { backgroundColor: theme.surface }]}>
+                <Text style={[styles.classPillText, { color: theme.primary }]}>
+                  Kelas {practicum.className}
+                </Text>
+              </View>
+
               <Text style={[styles.title, { color: theme.textPrimary }]}>
                 {practicum.name}
               </Text>
-              <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                Kelas {practicum.className} · {studentIds.length} peserta ·{' '}
-                {sessions.length} sesi
-              </Text>
 
-              <View style={styles.actionRow}>
-                <View style={styles.flex}>
-                  <AppButton
-                    label="Ubah praktikum"
-                    variant="secondary"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/asisten/practicum/form',
-                        params: { practicumId: practicum.id },
-                      })
-                    }
-                  />
-                </View>
-                <View style={styles.flex}>
-                  <AppButton
-                    label="Tambah sesi"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/asisten/session/form',
-                        params: { practicumId: practicum.id },
-                      })
-                    }
-                  />
-                </View>
+              <View
+                style={[
+                  styles.metricsStrip,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}>
+                <MetricCell label="Peserta" value={studentIds.length} />
+                <View
+                  style={[styles.metricDivider, { backgroundColor: theme.border }]}
+                />
+                <MetricCell label="Sesi Aktif" value={activeCount} />
+                <View
+                  style={[styles.metricDivider, { backgroundColor: theme.border }]}
+                />
+                <MetricCell label="Selesai" value={closedCount} />
               </View>
+
+              <AppButton
+                label="Tambah Sesi Baru"
+                onPress={() =>
+                  router.push({
+                    pathname: '/asisten/session/form',
+                    params: { practicumId: practicum.id },
+                  })
+                }
+              />
             </View>
 
             <View style={styles.section}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                Daftar Sesi ({sessions.length})
+                Jadwal & Sesi ({sessions.length})
               </Text>
 
-              {sessions.length === 0 ? (
+              {sortedSessions.length === 0 ? (
                 <EmptyState
                   title="Belum ada sesi"
-                  description="Tambahkan sesi jadwal untuk praktikum ini."
-                  actionLabel="Tambah sesi"
+                  description="Tambahkan sesi jadwal untuk mulai membuka dan memantau presensi praktikan."
+                  actionLabel="Tambah Sesi Baru"
                   onAction={() =>
                     router.push({
                       pathname: '/asisten/session/form',
@@ -339,12 +216,13 @@ export default function PracticumManageScreen() {
                   }
                 />
               ) : (
-                sessions.map((session) => (
+                sortedSessions.map((session) => (
                   <ScheduleListItem
                     key={session.id}
                     practicum={practicum}
                     session={session}
                     assistantName={practicum.assistantName ?? profile?.name}
+                    showDate
                     onPress={() =>
                       router.push({
                         pathname: '/asisten/session/[sessionId]',
@@ -358,243 +236,101 @@ export default function PracticumManageScreen() {
                 ))
               )}
             </View>
-
-            <View style={styles.dangerSection}>
-              <AppButton
-                label="Hapus praktikum"
-                variant="destructive"
-                loading={checkingDelete || deletingPracticum}
-                onPress={handleRequestDeletePracticum}
-              />
-            </View>
           </ScrollView>
         ) : (
-          <ScrollView
-            style={styles.flex}
-            contentContainerStyle={styles.content}
-            keyboardShouldPersistTaps="handled">
+          <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
             <View
               style={[
-                styles.card,
-                Shadow.soft,
-                { backgroundColor: theme.surface },
+                styles.infoNote,
+                { backgroundColor: theme.surfaceSubtle, borderColor: theme.border },
               ]}>
-              <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                Tambah Peserta Praktikan
+              <Text style={[styles.infoNoteText, { color: theme.textSecondary }]}>
+                Daftar peserta praktikum di bawah bersifat baca saja. Penambahan atau
+                perpindahan praktikan dikelola oleh Aslab.
               </Text>
-              <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                Cari akun terdaftar berperan praktikan menggunakan NIM atau
-                alamat email lengkap.
-              </Text>
-
-              <AppTextField
-                label="NIM atau email praktikan"
-                placeholder="Contoh: 2211102034 atau nabila@contoh.com"
-                value={searchKeyword}
-                onChangeText={(value) => {
-                  setSearchKeyword(value);
-                  if (searchError) setSearchError(null);
-                }}
-                error={searchError ?? undefined}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="search"
-                onSubmitEditing={handleSearchPraktikan}
-              />
-
-              <AppButton
-                label="Cari praktikan"
-                variant="secondary"
-                loading={searching}
-                onPress={handleSearchPraktikan}
-              />
-
-              {hasSearched && !searching ? (
-                searchResults.length === 0 ? (
-                  <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                    Tidak ditemukan akun praktikan dengan NIM atau email tersebut.
-                  </Text>
-                ) : (
-                  <View style={styles.resultList}>
-                    {searchResults.map((candidate) => {
-                      const alreadyAdded = studentIds.includes(candidate.uid);
-                      return (
-                        <View
-                          key={candidate.uid}
-                          style={[
-                            styles.participantRow,
-                            {
-                              backgroundColor: theme.surfaceSubtle,
-                              borderColor: theme.border,
-                            },
-                          ]}>
-                          <View style={styles.participantInfo}>
-                            <Text
-                              style={[
-                                styles.participantName,
-                                { color: theme.textPrimary },
-                              ]}>
-                              {candidate.name}
-                            </Text>
-                            <Text
-                              style={[
-                                styles.participantMeta,
-                                { color: theme.textSecondary },
-                              ]}>
-                              {candidate.identifier} · {candidate.email}
-                            </Text>
-                          </View>
-                          <Pressable
-                            accessibilityRole="button"
-                            disabled={alreadyAdded || addingUid === candidate.uid}
-                            onPress={() => handleAddParticipant(candidate)}
-                            style={[
-                              styles.pillBtn,
-                              {
-                                backgroundColor: alreadyAdded
-                                  ? theme.disabledBg
-                                  : theme.primary,
-                              },
-                            ]}>
-                            <Text
-                              style={[
-                                styles.pillBtnLabel,
-                                {
-                                  color: alreadyAdded
-                                    ? theme.disabledText
-                                    : theme.onPrimary,
-                                },
-                              ]}>
-                              {alreadyAdded
-                                ? 'Terdaftar'
-                                : addingUid === candidate.uid
-                                  ? 'Menambah…'
-                                  : 'Tambah'}
-                            </Text>
-                          </Pressable>
-                        </View>
-                      );
-                    })}
-                  </View>
-                )
-              ) : null}
             </View>
 
             <View
               style={[
                 styles.card,
                 Shadow.soft,
-                { backgroundColor: theme.surface },
+                { backgroundColor: theme.surface, borderColor: theme.border },
               ]}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                Daftar Peserta Saat Ini ({studentIds.length})
+                Praktikan Terdaftar ({studentIds.length})
               </Text>
 
               {participantsLoading ? (
                 <LoadingState label="Memuat daftar peserta…" />
               ) : studentIds.length === 0 ? (
-                <Text style={[styles.helperText, { color: theme.textSecondary }]}>
-                  Belum ada praktikan yang terdaftar di praktikum ini.
+                <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+                  Belum ada praktikan yang terdaftar di kelas ini.
                 </Text>
               ) : (
-                participants.map((student) => (
-                  <View
-                    key={student.uid}
-                    style={[
-                      styles.participantRow,
-                      {
-                        backgroundColor: theme.surfaceSubtle,
-                        borderColor: theme.border,
-                      },
-                    ]}>
-                    <View style={styles.participantInfo}>
-                      <Text
-                        style={[
-                          styles.participantName,
-                          { color: theme.textPrimary },
-                        ]}>
-                        {student.name}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.participantMeta,
-                          { color: theme.textSecondary },
-                        ]}>
-                        {student.identifier} · {student.email}
-                      </Text>
-                    </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => setParticipantToRemove(student)}
+                <View style={styles.participantList}>
+                  {participants.map((student) => (
+                    <View
+                      key={student.uid}
                       style={[
-                        styles.pillBtn,
-                        styles.removePillBtn,
-                        { borderColor: theme.border },
+                        styles.participantRow,
+                        {
+                          backgroundColor: theme.surfaceSubtle,
+                          borderColor: theme.border,
+                        },
                       ]}>
-                      <Text style={[styles.pillBtnLabel, { color: theme.error }]}>
-                        Hapus
-                      </Text>
-                    </Pressable>
-                  </View>
-                ))
+                      <View
+                        style={[
+                          styles.avatar,
+                          { backgroundColor: theme.primarySoft },
+                        ]}>
+                        <Text
+                          style={[styles.avatarText, { color: theme.primary }]}>
+                          {initialsOf(student.name) || '—'}
+                        </Text>
+                      </View>
+                      <View style={styles.participantInfo}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.participantName,
+                            { color: theme.textPrimary },
+                          ]}>
+                          {student.name}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.participantMeta,
+                            { color: theme.textSecondary },
+                          ]}>
+                          NIM {student.identifier} · {student.email}
+                        </Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
               )}
             </View>
           </ScrollView>
         )}
-      </View>
-
-      <ConfirmModal
-        visible={deleteSummary !== null}
-        destructive
-        title="Hapus praktikum?"
-        message={deleteWarningMessage}
-        confirmLabel={deletingPracticum ? 'Menghapus…' : 'Hapus'}
-        onCancel={() => {
-          if (!deletingPracticum) {
-            setDeleteSummary(null);
-          }
-        }}
-        onConfirm={handleConfirmDeletePracticum}
-      />
-
-      <ConfirmModal
-        visible={participantToRemove !== null}
-        destructive
-        title="Hapus peserta?"
-        message={
-          participantToRemove
-            ? `Hapus ${participantToRemove.name} (${participantToRemove.identifier}) dari daftar peserta ${practicum.name}?`
-            : ''
-        }
-        confirmLabel={removingParticipant ? 'Menghapus…' : 'Hapus'}
-        onCancel={() => {
-          if (!removingParticipant) {
-            setParticipantToRemove(null);
-          }
-        }}
-        onConfirm={handleConfirmRemoveParticipant}
-      />
+      </DraggableDetailSheet>
     </DetailScreen>
+  );
+}
+
+function MetricCell({ label, value }: { label: string; value: number }) {
+  const theme = useTheme();
+  return (
+    <View style={styles.metricCell}>
+      <Text style={[styles.metricValue, { color: theme.textPrimary }]}>{value}</Text>
+      <Text style={[styles.metricLabel, { color: theme.textSecondary }]}>{label}</Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   fallback: { flex: 1, justifyContent: 'center', padding: Spacing.three },
-  sheet: {
-    flex: 1,
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    overflow: 'hidden',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginTop: Spacing.two,
-  },
   tabsWrap: {
     paddingHorizontal: Spacing.three,
     paddingTop: Spacing.three,
@@ -611,43 +347,85 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     width: '100%',
   },
-  card: {
+  heroCard: {
     borderRadius: Radius.card,
+    borderWidth: 1,
     padding: Spacing.three,
     gap: Spacing.three,
   },
+  classPill: {
+    alignSelf: 'flex-start',
+    borderRadius: Radius.pill,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 4,
+  },
+  classPillText: {
+    ...Typography.caption,
+    fontWeight: '700',
+  },
   title: { ...Typography.screenTitle, fontSize: 22, lineHeight: 28 },
-  meta: { ...Typography.caption },
-  actionRow: {
+  metricsStrip: {
     flexDirection: 'row',
-    gap: Spacing.two,
+    alignItems: 'center',
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingVertical: Spacing.two,
+    paddingHorizontal: Spacing.one,
+  },
+  metricCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  metricValue: {
+    ...Typography.cardTitle,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  metricLabel: {
+    ...Typography.caption,
+    fontSize: 12,
+  },
+  metricDivider: {
+    width: 1,
+    height: 26,
   },
   section: { gap: Spacing.two },
   sectionTitle: { ...Typography.sectionTitle },
-  dangerSection: { marginTop: Spacing.two },
-  helperText: { ...Typography.body },
-  resultList: { gap: Spacing.two },
+  infoNote: {
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    padding: Spacing.three,
+  },
+  infoNoteText: { ...Typography.caption },
+  card: {
+    borderRadius: Radius.card,
+    borderWidth: 1,
+    padding: Spacing.three,
+    gap: Spacing.three,
+  },
+  emptyText: { ...Typography.body },
+  participantList: { gap: Spacing.two },
   participantRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: Spacing.two,
     padding: Spacing.three,
     borderRadius: Radius.lg,
     borderWidth: 1,
   },
-  participantInfo: { flex: 1, minWidth: 0, gap: 2 },
-  participantName: { ...Typography.bodyStrong },
-  participantMeta: { ...Typography.caption },
-  pillBtn: {
-    minHeight: 40,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Radius.pill,
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.full,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  removePillBtn: {
-    borderWidth: 1,
+  avatarText: {
+    ...Typography.label,
+    fontWeight: '700',
   },
-  pillBtnLabel: { ...Typography.label },
+  participantInfo: { flex: 1, minWidth: 0, gap: 2 },
+  participantName: { ...Typography.bodyStrong },
+  participantMeta: { ...Typography.caption },
 });

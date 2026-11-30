@@ -564,6 +564,100 @@ export async function addLabMember(
 }
 
 /**
+ * Mengeluarkan satu anggota (`praktikan` dari `studentIds` atau `asprak` dari `assistantIds`)
+ * pada laboratorium tertentu dengan mempertahankan ke-12 field kontrak Firestore.
+ */
+export async function removeLabMember(
+  labId: string,
+  kind: 'praktikan' | 'asprak',
+  uid: string
+): Promise<void> {
+  const trimmedUid = uid.trim();
+  if (!trimmedUid) {
+    throw new Error('UID pengguna tidak valid.');
+  }
+
+  try {
+    const docRef = doc(db, 'laboratorium', labId);
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) {
+      throw new Error('Laboratorium tidak ditemukan.');
+    }
+
+    const lab = mapLaboratory(snap.id, snap.data());
+    if (!lab.courseName.trim()) {
+      throw new Error(
+        'Lengkapi data mata kuliah laboratorium ini terlebih dahulu melalui menu Ubah laboratorium.'
+      );
+    }
+
+    const managedByAslabId =
+      lab.managedByAslabId.trim() || auth.currentUser?.uid || '';
+    if (!managedByAslabId) {
+      throw new Error('Sesi aslab tidak valid. Silakan masuk ulang.');
+    }
+
+    const currentIds = kind === 'praktikan' ? lab.studentIds : lab.assistantIds;
+    if (!currentIds.includes(trimmedUid)) {
+      throw new Error(
+        kind === 'praktikan'
+          ? 'Praktikan ini sudah tidak terdaftar di laboratorium tersebut.'
+          : 'Asprak ini sudah tidak bertugas di laboratorium tersebut.'
+      );
+    }
+
+    const nextStudentIds =
+      kind === 'praktikan'
+        ? lab.studentIds.filter((id) => id !== trimmedUid)
+        : lab.studentIds;
+    const nextAssistantIds =
+      kind === 'asprak'
+        ? lab.assistantIds.filter((id) => id !== trimmedUid)
+        : lab.assistantIds;
+
+    await updateDoc(docRef, {
+      nama: lab.nama,
+      gedung: lab.gedung,
+      courseName: lab.courseName,
+      latitude: lab.latitude,
+      longitude: lab.longitude,
+      radius_meter: lab.radius_meter,
+      grace_period_minutes: lab.grace_period_minutes,
+      late_fine_amount: lab.late_fine_amount,
+      managedByAslabId,
+      assistantIds: nextAssistantIds,
+      studentIds: nextStudentIds,
+      updated_at: serverTimestamp(),
+    });
+
+    if (kind === 'praktikan') {
+      try {
+        const linkedPracs = await getDocs(
+          query(collection(db, 'practicums'), where('labId', '==', labId))
+        );
+        await Promise.all(
+          linkedPracs.docs.map(async (pracDoc) => {
+            const data = pracDoc.data();
+            const existingStudents = Array.isArray(data.studentIds)
+              ? data.studentIds.filter((id: unknown): id is string => typeof id === 'string')
+              : [];
+            if (existingStudents.includes(trimmedUid)) {
+              await updateDoc(pracDoc.ref, {
+                studentIds: existingStudents.filter((id) => id !== trimmedUid),
+              });
+            }
+          })
+        );
+      } catch {
+        // Abaikan bila belum ada praktikum tertaut atau Rules belum di-publish.
+      }
+    }
+  } catch (error) {
+    throw new Error(getHumanReadableErrorMessage(error));
+  }
+}
+
+/**
  * Menghitung jumlah sesi pada praktikum yang diampu oleh asisten ini (`assistantId`)
  * yang memiliki field `lab_id == labId`.
  *

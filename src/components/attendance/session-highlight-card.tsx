@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { SurfaceGradient } from '@/components/ui/orange-gradient';
 import { StatusDot, type StatusTone } from '@/components/ui/status-dot';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -44,6 +45,7 @@ export function SessionHighlightCard({
         Shadow.floating,
         { backgroundColor: theme.accent, opacity: pressed ? 0.92 : 1 },
       ]}>
+      <SurfaceGradient borderRadius={Radius.card} variant="hero" />
       <View style={styles.topRow}>
         <Text style={[styles.eyebrow, { color: theme.onAccent }]}>{eyebrow}</Text>
         <StatusDot

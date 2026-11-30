@@ -9,13 +9,13 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AttendanceSuccessPanel } from '@/components/attendance/attendance-success-panel';
 import { LocationStatusPanel } from '@/components/location/location-status-panel';
 import { PresenceDistanceCard } from '@/components/location/presence-distance-card';
 import { AppButton } from '@/components/ui/app-button';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -51,7 +51,6 @@ import { useAuth } from '@/store/auth-context';
  */
 export default function PraktikanPresenceScreen() {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const { profile } = useAuth();
   const { sessionId, practicumId } = useLocalSearchParams<{
@@ -277,16 +276,7 @@ export default function PraktikanPresenceScreen() {
 
   return (
     <DetailScreen title="Presensi Lokasi">
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+      <DraggableDetailSheet enabled={!submitting}>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
           <View style={styles.summary}>
             <View style={styles.rowBetween}>
@@ -411,7 +401,7 @@ export default function PraktikanPresenceScreen() {
             )}
           </View>
         </View>
-      </View>
+      </DraggableDetailSheet>
     </DetailScreen>
   );
 }

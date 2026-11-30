@@ -202,7 +202,7 @@ export default function PraktikanScheduleScreen() {
         keyExtractor={(slot) => slot.key}
         style={styles.list}
         contentContainerStyle={styles.content}
-        stickySectionHeadersEnabled
+        stickySectionHeadersEnabled={false}
         refreshControl={
           <RefreshControl
             colors={[theme.primary]}

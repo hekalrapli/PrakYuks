@@ -18,10 +18,6 @@ export default function AsistenLayout() {
         }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen
-          name="practicum/form"
-          options={{ headerShown: false }}
-        />
-        <Stack.Screen
           name="practicum/[practicumId]"
           options={{ headerShown: false }}
         />
@@ -31,6 +27,10 @@ export default function AsistenLayout() {
         />
         <Stack.Screen
           name="session/[sessionId]/index"
+          options={{ headerShown: false }}
+        />
+        <Stack.Screen
+          name="session/[sessionId]/qr"
           options={{ headerShown: false }}
         />
         <Stack.Screen

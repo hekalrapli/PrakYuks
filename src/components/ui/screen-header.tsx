@@ -9,13 +9,20 @@ interface ScreenHeaderProps {
   title: string;
   left?: ReactNode;
   right?: ReactNode;
+  /** Biarkan latar transparan saat duduk di atas lapisan AmbientTopGlow. */
+  transparent?: boolean;
 }
 
 /**
- * App bar putih dengan judul di tengah dan slot bulat di kiri/kanan.
+ * App bar dengan judul di tengah dan slot bulat di kiri/kanan.
  * Referensi: tombol bulat kiri, judul tengah, tombol bulat kanan.
  */
-export function ScreenHeader({ title, left, right }: ScreenHeaderProps) {
+export function ScreenHeader({
+  title,
+  left,
+  right,
+  transparent = false,
+}: ScreenHeaderProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -25,7 +32,7 @@ export function ScreenHeader({ title, left, right }: ScreenHeaderProps) {
         styles.container,
         {
           paddingTop: insets.top + Spacing.two,
-          backgroundColor: theme.background,
+          backgroundColor: transparent ? 'transparent' : theme.background,
         },
       ]}>
       <View style={styles.side}>{left}</View>

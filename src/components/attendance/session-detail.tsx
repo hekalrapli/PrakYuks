@@ -1,10 +1,10 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LoadingState } from '@/components/ui/screen-state';
 import { SegmentedControl, SegmentOption } from '@/components/ui/segmented-control';
@@ -51,7 +51,6 @@ export function SessionDetail({
 }: SessionDetailProps) {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { showToast } = useToast();
 
@@ -271,21 +270,11 @@ export function SessionDetail({
         };
 
   const showFooter =
-    visibleTab === 'ringkasan' &&
-    (!isAsisten || (canManage && session.status !== 'closed'));
+    visibleTab === 'ringkasan' && (!isAsisten || canManage);
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.primary }]}>
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+    <View style={styles.container}>
+      <DraggableDetailSheet>
         <View style={styles.tabsWrap}>
           <SegmentedControl<SessionTab>
             options={tabOptions}
@@ -344,42 +333,38 @@ export function SessionDetail({
                 style={[
                   styles.infoCard,
                   Shadow.soft,
-                  { backgroundColor: theme.surface },
+                  { backgroundColor: theme.surface, borderColor: theme.border, borderWidth: 1 },
                 ]}>
                 <Text style={[styles.manageHeading, { color: theme.textPrimary }]}>
-                  Pengelolaan Praktikum & Sesi
+                  Pengaturan Sesi
                 </Text>
-                <AppButton
-                  label="Kelola praktikum & peserta"
-                  variant="secondary"
-                  onPress={() =>
-                    router.push({
-                      pathname: '/asisten/practicum/[practicumId]',
-                      params: { practicumId: practicum.id },
-                    })
-                  }
-                />
-                {session.status !== 'closed' ? (
-                  <AppButton
-                    label="Ubah jadwal sesi"
-                    variant="secondary"
-                    onPress={() =>
-                      router.push({
-                        pathname: '/asisten/session/form',
-                        params: {
-                          practicumId: practicum.id,
-                          sessionId: session.id,
-                        },
-                      })
-                    }
-                  />
-                ) : null}
-                <AppButton
-                  label="Hapus sesi"
-                  variant="destructive"
-                  loading={checkingDeleteSession || deletingSession}
-                  onPress={handleRequestDeleteSession}
-                />
+                <View style={styles.manageRow}>
+                  {session.status !== 'closed' ? (
+                    <View style={styles.manageBtnWrap}>
+                      <AppButton
+                        label="Ubah Jadwal"
+                        variant="secondary"
+                        onPress={() =>
+                          router.push({
+                            pathname: '/asisten/session/form',
+                            params: {
+                              practicumId: practicum.id,
+                              sessionId: session.id,
+                            },
+                          })
+                        }
+                      />
+                    </View>
+                  ) : null}
+                  <View style={styles.manageBtnWrap}>
+                    <AppButton
+                      label="Hapus Sesi"
+                      variant="destructive"
+                      loading={checkingDeleteSession || deletingSession}
+                      onPress={handleRequestDeleteSession}
+                    />
+                  </View>
+                </View>
               </View>
             ) : null}
 
@@ -526,6 +511,21 @@ export function SessionDetail({
                       />
                     </>
                   ) : null}
+                  {canManage && session.status === 'closed' ? (
+                    <AppButton
+                      label="Lihat Rekap Kehadiran"
+                      variant="secondary"
+                      onPress={() =>
+                        router.push({
+                          pathname: '/asisten/session/[sessionId]/recap',
+                          params: {
+                            sessionId: session.id,
+                            practicumId: practicum.id,
+                          },
+                        })
+                      }
+                    />
+                  ) : null}
                 </View>
               ) : (
                 <>
@@ -613,7 +613,7 @@ export function SessionDetail({
             </View>
           </View>
         ) : null}
-      </View>
+      </DraggableDetailSheet>
 
       {!isAsisten && profile ? (
         <LeaveRequestModal
@@ -795,6 +795,8 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   manageHeading: { ...Typography.cardTitle, marginBottom: Spacing.half },
+  manageRow: { flexDirection: 'row', gap: Spacing.two },
+  manageBtnWrap: { flex: 1 },
   detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.three },
   detailLabel: { ...Typography.body },
   detailValue: {

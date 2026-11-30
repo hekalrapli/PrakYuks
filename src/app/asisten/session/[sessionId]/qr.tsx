@@ -11,6 +11,7 @@ import QRCode from 'react-native-qrcode-svg';
 
 import { AppButton } from '@/components/ui/app-button';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { StatusBadge } from '@/components/ui/status-badge';
@@ -239,7 +240,7 @@ function AsistenQrDisplay({ practicum, session }: AsistenQrDisplayProps) {
   if (session.status !== 'open') {
     const isUpcoming = session.status === 'upcoming';
     return (
-      <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+      <DraggableDetailSheet>
         <View style={styles.fallback}>
           <EmptyState
             title={isUpcoming ? 'Sesi belum dibuka' : 'Sesi telah ditutup'}
@@ -252,7 +253,7 @@ function AsistenQrDisplay({ practicum, session }: AsistenQrDisplayProps) {
             onAction={navigateBackToSession}
           />
         </View>
-      </View>
+      </DraggableDetailSheet>
     );
   }
 
@@ -265,7 +266,7 @@ function AsistenQrDisplay({ practicum, session }: AsistenQrDisplayProps) {
     : null;
 
   return (
-    <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+    <DraggableDetailSheet>
       <ScrollView contentContainerStyle={styles.content}>
         <View
           style={[
@@ -346,7 +347,7 @@ function AsistenQrDisplay({ practicum, session }: AsistenQrDisplayProps) {
           <AppButton label="Kembali ke sesi" onPress={navigateBackToSession} />
         </View>
       </ScrollView>
-    </View>
+    </DraggableDetailSheet>
   );
 }
 

@@ -21,9 +21,9 @@ export type PickAndParseResult<K extends BulkInsertKind> =
   | { canceled: false; result: BulkParseResult<BulkRowForKind<K>> };
 
 const KIND_LABELS: Record<BulkInsertKind, string> = {
-  labs: 'Bulk Laboratorium',
-  praktikan: 'Bulk Praktikan',
-  asprak: 'Bulk Asprak',
+  labs: 'Daftar Laboratorium',
+  praktikan: 'Daftar Praktikan',
+  asprak: 'Daftar Asprak',
 };
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

@@ -10,11 +10,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PaymentStatusBadge } from '@/components/payments/payment-status-badge';
 import { AppButton } from '@/components/ui/app-button';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState } from '@/components/ui/screen-state';
 import {
@@ -35,7 +35,6 @@ type FineListFilter = 'all' | 'active' | 'success';
 export default function PraktikanFinesScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { profile } = useAuth();
   const { fines, summary, loading, refreshing, error, retry, refresh } =
     usePraktikanFines(profile?.uid);
@@ -70,16 +69,7 @@ export default function PraktikanFinesScreen() {
 
   return (
     <DetailScreen title="Tagihan Denda">
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+      <DraggableDetailSheet>
         {loading ? (
           <View style={styles.stateWrap}>
             <SkeletonCardList count={3} />
@@ -240,7 +230,7 @@ export default function PraktikanFinesScreen() {
             )}
           />
         )}
-      </View>
+      </DraggableDetailSheet>
     </DetailScreen>
   );
 }

@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
+import { AmbientTopGlow } from '@/components/ui/orange-gradient';
 import { RoleCard } from '@/components/ui/selection-cards';
 import { useToast } from '@/components/ui/toast-provider';
 import { Spacing, Radius } from '@/constants/theme';
@@ -186,7 +187,8 @@ export default function RegisterScreen() {
   return (
     <SafeAreaView
       edges={['bottom']}
-      style={[styles.container, { backgroundColor: theme.surfaceWarm }]}>
+      style={[styles.container, { backgroundColor: theme.background }]}>
+      <AmbientTopGlow height={260} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}>

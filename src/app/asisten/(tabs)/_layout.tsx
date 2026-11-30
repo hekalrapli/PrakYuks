@@ -15,8 +15,7 @@ export default function AsistenTabsLayout() {
         tabBarHideOnKeyboard: true,
       }}>
       <Tabs.Screen name="index" options={{ title: 'Jadwal' }} />
-      <Tabs.Screen name="manage" options={{ title: 'Kelola' }} />
-      <Tabs.Screen name="maps" options={{ title: 'Peta' }} />
+      <Tabs.Screen name="manage" options={{ title: 'Sesi' }} />
       <Tabs.Screen name="history" options={{ title: 'Riwayat' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profil' }} />
     </Tabs>

@@ -8,11 +8,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/app-button';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { DetailScreen } from '@/components/ui/detail-screen';
+import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
@@ -40,7 +40,6 @@ const MODE_OPTIONS: SegmentOption<TransferMemberKind>[] = [
 export default function AslabLabTransferScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
   const { showToast } = useToast();
   const params = useLocalSearchParams<{ sourceLabId?: string; mode?: string }>();
 
@@ -328,16 +327,7 @@ export default function AslabLabTransferScreen() {
 
   return (
     <DetailScreen title="Pindah Laboratorium">
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.background,
-            paddingBottom: Math.max(insets.bottom, Spacing.two),
-          },
-        ]}>
-        <View style={[styles.handle, { backgroundColor: theme.borderStrong }]} />
-
+      <DraggableDetailSheet enabled={!submitting}>
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.content}
@@ -631,7 +621,7 @@ export default function AslabLabTransferScreen() {
             </View>
           ) : null}
         </ScrollView>
-      </View>
+      </DraggableDetailSheet>
 
       <ConfirmModal
         visible={confirmTransfer}
