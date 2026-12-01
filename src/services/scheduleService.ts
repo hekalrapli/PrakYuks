@@ -4,11 +4,13 @@ import {
   arrayRemove,
   arrayUnion,
   collection,
+  collectionGroup,
   deleteDoc,
   deleteField,
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -21,7 +23,8 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 
-import type { Practicum, Session, SessionStatus } from '../types/attendance';
+import { parseSessionTimeMinutes } from '../lib/session-date';
+import type { Practicum, Session, SessionConflict, SessionStatus } from '../types/attendance';
 import type { UserProfile } from '../types/auth';
 import { getHumanReadableErrorMessage } from './errorHandler';
 import { auth, db } from './firebase';
@@ -84,6 +87,10 @@ export function mapSession(
   return {
     id,
     practicumId,
+    practicumName:
+      typeof data.practicumName === 'string' && data.practicumName.trim().length > 0
+        ? data.practicumName.trim()
+        : undefined,
     date: typeof data.date === 'string' ? data.date : '',
     startTime: typeof data.startTime === 'string' ? data.startTime : '',
     endTime: typeof data.endTime === 'string' ? data.endTime : '',
@@ -264,6 +271,14 @@ export interface SessionInput {
   endTime: string;
   room: string;
   lab_id?: string;
+  practicumName?: string;
+}
+
+export type SessionSavePhase = 'checking' | 'saving';
+
+export interface SessionSaveOptions {
+  onPhaseChange?: (phase: SessionSavePhase) => void;
+  knownPracticumNames?: Record<string, string>;
 }
 
 export function validatePracticumInput(
@@ -326,6 +341,11 @@ export function validateSessionInput(
   const labId = input.lab_id?.trim() ?? '';
   if (labId.length > 100) {
     errors.lab_id = 'ID laboratorium maksimal 100 karakter.';
+  }
+
+  const practicumName = input.practicumName?.trim() ?? '';
+  if (practicumName.length > 140) {
+    errors.practicumName = 'Nama praktikum maksimal 140 karakter.';
   }
 
   return errors;
@@ -602,32 +622,223 @@ export async function removePracticumParticipant(
   }
 }
 
+function normalizeRoomName(room: string): string {
+  return room.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function resolveSessionLabId(data: { lab_id?: unknown; labId?: unknown }): string {
+  if (typeof data.lab_id === 'string' && data.lab_id.trim()) {
+    return data.lab_id.trim();
+  }
+  if (typeof data.labId === 'string' && data.labId.trim()) {
+    return data.labId.trim();
+  }
+  return '';
+}
+
+export function formatSessionConflictMessage(conflict: SessionConflict): string {
+  return `Jadwal bentrok dengan sesi ${conflict.practicumName} pada ${conflict.date} ${conflict.startTime}–${conflict.endTime} di ${conflict.room}.`;
+}
+
+/**
+ * Memeriksa apakah jadwal sesi yang diajukan bertabrakan dengan sesi lain
+ * (lintas praktikum dan lintas asprak) pada tanggal yang sama, jam bertumpuk,
+ * serta `lab_id` sama atau nama ruang yang dinormalisasi sama.
+ */
+export async function findConflictingSession(params: {
+  date: string;
+  startTime: string;
+  endTime: string;
+  room: string;
+  lab_id?: string;
+  exclude?: { practicumId: string; sessionId: string };
+  knownPracticumNames?: Record<string, string>;
+}): Promise<SessionConflict | null> {
+  const date = params.date.trim();
+  const candidateStart = parseSessionTimeMinutes(params.startTime);
+  const candidateEnd = parseSessionTimeMinutes(params.endTime);
+
+  if (!date || !Number.isFinite(candidateStart) || !Number.isFinite(candidateEnd)) {
+    return null;
+  }
+
+  const candidateLabId = params.lab_id?.trim() ?? '';
+  const candidateRoomNorm = normalizeRoomName(params.room);
+
+  let snapshot;
+  try {
+    snapshot = await getDocs(
+      query(
+        collectionGroup(db, 'sessions'),
+        where('date', '==', date),
+        limit(100)
+      )
+    );
+  } catch (error: unknown) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code ?? '')
+        : '';
+    const message =
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String((error as { message?: unknown }).message ?? '')
+        : '';
+
+    if (
+      code.includes('failed-precondition') ||
+      message.includes('failed-precondition') ||
+      message.toLowerCase().includes('requires an index')
+    ) {
+      throw new Error(
+        'Gagal memeriksa bentrok jadwal: indeks Firestore untuk pencarian sesi lintas praktikum belum tersedia. Buat single-field collection-group index pada sessions.date di Firebase Console.'
+      );
+    }
+
+    if (code.includes('permission-denied') || message.includes('permission-denied')) {
+      throw new Error(
+        'Gagal memeriksa bentrok jadwal: izin membaca jadwal lintas praktikum ditolak. Pastikan aturan Firestore terbaru sudah dipublikasikan.'
+      );
+    }
+
+    throw new Error(
+      `Gagal memeriksa bentrok jadwal: ${getHumanReadableErrorMessage(error)}`
+    );
+  }
+
+  for (const docSnap of snapshot.docs) {
+    const segments = docSnap.ref.path.split('/');
+    if (
+      segments.length !== 4 ||
+      segments[0] !== 'practicums' ||
+      segments[2] !== 'sessions'
+    ) {
+      continue;
+    }
+
+    const pid = segments[1];
+    const sid = docSnap.id;
+    if (
+      params.exclude &&
+      pid === params.exclude.practicumId &&
+      sid === params.exclude.sessionId
+    ) {
+      continue;
+    }
+
+    const data = docSnap.data();
+    const existingStartStr =
+      typeof data.startTime === 'string' ? data.startTime.trim() : '';
+    const existingEndStr =
+      typeof data.endTime === 'string' ? data.endTime.trim() : '';
+    const existingStart = parseSessionTimeMinutes(existingStartStr);
+    const existingEnd = parseSessionTimeMinutes(existingEndStr);
+
+    if (!Number.isFinite(existingStart) || !Number.isFinite(existingEnd)) {
+      continue;
+    }
+
+    if (!(candidateStart < existingEnd && existingStart < candidateEnd)) {
+      continue;
+    }
+
+    const existingLabId = resolveSessionLabId(data);
+    const existingRoomRaw = typeof data.room === 'string' ? data.room.trim() : '';
+    const existingRoomNorm = normalizeRoomName(existingRoomRaw);
+
+    const sameLabId = Boolean(
+      candidateLabId && existingLabId && candidateLabId === existingLabId
+    );
+    const sameRoom = Boolean(
+      candidateRoomNorm && existingRoomNorm && candidateRoomNorm === existingRoomNorm
+    );
+
+    if (!sameLabId && !sameRoom) {
+      continue;
+    }
+
+    const practicumName =
+      typeof data.practicumName === 'string' && data.practicumName.trim().length > 0
+        ? data.practicumName.trim()
+        : params.knownPracticumNames?.[pid] || 'praktikum lain';
+
+    const status: SessionStatus =
+      data.status === 'open' || data.status === 'closed' ? data.status : 'upcoming';
+
+    return {
+      sessionId: sid,
+      practicumId: pid,
+      practicumName,
+      date: typeof data.date === 'string' && data.date.trim() ? data.date.trim() : date,
+      startTime: existingStartStr,
+      endTime: existingEndStr,
+      room: existingRoomRaw || existingLabId || 'ruang tersebut',
+      labId: existingLabId || undefined,
+      status,
+    };
+  }
+
+  return null;
+}
+
 /**
  * FR-13: Membuat sesi praktikum baru (selalu berstatus upcoming).
  */
 export async function createSession(
   practicumId: string,
-  params: SessionInput
+  params: SessionInput,
+  options?: SessionSaveOptions
 ): Promise<string> {
   const errors = validateSessionInput(params);
   const firstError =
-    errors.date ?? errors.startTime ?? errors.endTime ?? errors.room ?? errors.lab_id;
+    errors.date ??
+    errors.startTime ??
+    errors.endTime ??
+    errors.room ??
+    errors.lab_id ??
+    errors.practicumName;
   if (firstError) {
     throw new Error(firstError);
   }
 
+  const date = params.date.trim();
+  const startTime = params.startTime.trim();
+  const endTime = params.endTime.trim();
+  const room = params.room.trim();
   const labId = params.lab_id?.trim() ?? '';
+  const practicumName = params.practicumName?.trim() ?? '';
+
+  options?.onPhaseChange?.('checking');
+  const knownPracticumNames = {
+    ...(options?.knownPracticumNames ?? {}),
+    ...(practicumName ? { [practicumId]: practicumName } : {}),
+  };
+  const conflict = await findConflictingSession({
+    date,
+    startTime,
+    endTime,
+    room,
+    lab_id: labId || undefined,
+    knownPracticumNames,
+  });
+  if (conflict) {
+    throw new Error(formatSessionConflictMessage(conflict));
+  }
+
+  options?.onPhaseChange?.('saving');
 
   try {
     const payload: Record<string, unknown> = {
-      date: params.date.trim(),
-      startTime: params.startTime.trim(),
-      endTime: params.endTime.trim(),
-      room: params.room.trim(),
+      date,
+      startTime,
+      endTime,
+      room,
       status: 'upcoming',
     };
     if (labId) {
       payload.lab_id = labId;
+    }
+    if (practicumName) {
+      payload.practicumName = practicumName;
     }
 
     const docRef = await addDoc(
@@ -639,10 +850,10 @@ export async function createSession(
     void notifySessionCreated({
       practicumId,
       sessionId: docRef.id,
-      date: params.date.trim(),
-      startTime: params.startTime.trim(),
-      endTime: params.endTime.trim(),
-      room: params.room.trim(),
+      date,
+      startTime,
+      endTime,
+      room,
       triggeredByUid: auth.currentUser?.uid,
     }).catch(() => undefined);
 
@@ -658,37 +869,98 @@ export async function createSession(
 export async function updateSession(
   practicumId: string,
   sessionId: string,
-  params: SessionInput
+  params: SessionInput,
+  options?: SessionSaveOptions
 ): Promise<void> {
   const errors = validateSessionInput(params);
   const firstError =
-    errors.date ?? errors.startTime ?? errors.endTime ?? errors.room ?? errors.lab_id;
+    errors.date ??
+    errors.startTime ??
+    errors.endTime ??
+    errors.room ??
+    errors.lab_id ??
+    errors.practicumName;
   if (firstError) {
     throw new Error(firstError);
   }
 
-  const labId = params.lab_id?.trim() ?? '';
+  const nextDate = params.date.trim();
+  const nextStart = params.startTime.trim();
+  const nextEnd = params.endTime.trim();
+  const nextRoom = params.room.trim();
+  const nextLabId = params.lab_id?.trim() ?? '';
+  const practicumName = params.practicumName?.trim() ?? '';
+
+  const sessionRef = doc(db, 'practicums', practicumId, 'sessions', sessionId);
+  let existingData: DocumentData;
 
   try {
-    const sessionRef = doc(db, 'practicums', practicumId, 'sessions', sessionId);
     const snap = await getDoc(sessionRef);
     if (!snap.exists()) {
       throw new Error('Sesi tidak ditemukan.');
     }
-    if (snap.data().status === 'closed') {
-      throw new Error('Sesi yang sudah ditutup tidak dapat diubah.');
-    }
+    existingData = snap.data();
+  } catch (error) {
+    throw new Error(getHumanReadableErrorMessage(error));
+  }
 
-    const payload: Record<string, unknown> = {
-      date: params.date.trim(),
-      startTime: params.startTime.trim(),
-      endTime: params.endTime.trim(),
-      room: params.room.trim(),
+  if (existingData.status === 'closed') {
+    throw new Error('Sesi yang sudah ditutup tidak dapat diubah.');
+  }
+
+  const existingDate =
+    typeof existingData.date === 'string' ? existingData.date.trim() : '';
+  const existingStart =
+    typeof existingData.startTime === 'string' ? existingData.startTime.trim() : '';
+  const existingEnd =
+    typeof existingData.endTime === 'string' ? existingData.endTime.trim() : '';
+  const existingRoom =
+    typeof existingData.room === 'string' ? existingData.room.trim() : '';
+  const existingLabId = resolveSessionLabId(existingData);
+
+  const scheduleChanged =
+    nextDate !== existingDate ||
+    nextStart !== existingStart ||
+    nextEnd !== existingEnd ||
+    nextRoom !== existingRoom ||
+    nextLabId !== existingLabId;
+
+  if (scheduleChanged) {
+    options?.onPhaseChange?.('checking');
+    const knownPracticumNames = {
+      ...(options?.knownPracticumNames ?? {}),
+      ...(practicumName ? { [practicumId]: practicumName } : {}),
     };
-    if (labId) {
-      payload.lab_id = labId;
-    } else if ('lab_id' in snap.data()) {
+    const conflict = await findConflictingSession({
+      date: nextDate,
+      startTime: nextStart,
+      endTime: nextEnd,
+      room: nextRoom,
+      lab_id: nextLabId || undefined,
+      exclude: { practicumId, sessionId },
+      knownPracticumNames,
+    });
+    if (conflict) {
+      throw new Error(formatSessionConflictMessage(conflict));
+    }
+  }
+
+  options?.onPhaseChange?.('saving');
+
+  try {
+    const payload: Record<string, unknown> = {
+      date: nextDate,
+      startTime: nextStart,
+      endTime: nextEnd,
+      room: nextRoom,
+    };
+    if (nextLabId) {
+      payload.lab_id = nextLabId;
+    } else if ('lab_id' in existingData) {
       payload.lab_id = deleteField();
+    }
+    if (practicumName) {
+      payload.practicumName = practicumName;
     }
 
     await updateDoc(sessionRef, payload);

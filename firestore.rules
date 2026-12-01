@@ -194,7 +194,8 @@ service cloud.firestore {
           && str(request.resource.data.startTime, 4, 5)
           && str(request.resource.data.endTime, 4, 5)
           && request.resource.data.endTime > request.resource.data.startTime
-          && (!('lab_id' in request.resource.data) || str(request.resource.data.lab_id, 1, 100));
+          && (!('lab_id' in request.resource.data) || str(request.resource.data.lab_id, 1, 100))
+          && (!('practicumName' in request.resource.data) || str(request.resource.data.practicumName, 1, 140));
 
         // Edit jadwal (status tidak berubah) ATAU transisi status upcoming->open / open->closed.
         allow update: if isPengampu(pid) && (
@@ -202,7 +203,8 @@ service cloud.firestore {
              && resource.data.status != 'closed'
              && str(request.resource.data.room, 1, 60)
              && request.resource.data.endTime > request.resource.data.startTime
-             && (!('lab_id' in request.resource.data) || str(request.resource.data.lab_id, 1, 100)))
+             && (!('lab_id' in request.resource.data) || str(request.resource.data.lab_id, 1, 100))
+             && (!('practicumName' in request.resource.data) || str(request.resource.data.practicumName, 1, 140)))
           ||
           (resource.data.status == 'upcoming' && request.resource.data.status == 'open'
              && onlyChanges(['status','openedAt']))
@@ -415,6 +417,13 @@ service cloud.firestore {
     }
     match /{path=**}/leaveRequests/{uid} {
       allow read: if isPraktikan() && resource.data.praktikanId == request.auth.uid;
+    }
+
+    // ---------- Collection group: cek konflik jadwal sesi lintas praktikum ----------
+    // Hanya mengizinkan list dokumen sesi (tanpa membuka practicums/studentIds maupun subkoleksi sesi).
+    match /{path=**}/sessions/{sid} {
+      allow list: if (isAsisten() || isAslab())
+        && request.query.limit <= 100;
     }
   }
 }

@@ -37,13 +37,24 @@ import {
   updateSession,
   validateSessionInput,
   type SessionInput,
+  type SessionSavePhase,
 } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
-import type { Laboratory } from '@/types/attendance';
+import type { Laboratory, Practicum } from '@/types/attendance';
 
 type FieldKey = keyof SessionInput | 'practicum';
 
 const DEFAULT_SESSION_DURATION_MINUTES = 100; // 1 jam 40 menit (standar 2 SKS praktikum)
+
+function formatPracticumLabel(practicum?: Practicum | null): string {
+  if (!practicum) {
+    return '';
+  }
+  const name = practicum.name.trim();
+  const className = practicum.className.trim();
+  const label = className ? `${name} (${className})` : name;
+  return label.slice(0, 140);
+}
 
 function addMinutesToTime(hhmm: string, deltaMinutes: number): string {
   const match = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
@@ -100,6 +111,7 @@ export default function SessionFormScreen() {
   const [locationMode, setLocationMode] = useState<SessionLocationMode>('none');
   const [touched, setTouched] = useState<Partial<Record<FieldKey, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<'idle' | SessionSavePhase>('idle');
   const [formError, setFormError] = useState<string | null>(null);
 
   const [practicumModalOpen, setPracticumModalOpen] = useState(false);
@@ -114,7 +126,7 @@ export default function SessionFormScreen() {
 
   useEffect(() => {
     if (isEditing && detail.session && !initializedRef.current) {
-      const existingLabId = detail.session.lab_id ?? '';
+      const existingLabId = detail.session.lab_id ?? detail.session.labId ?? '';
       const existingRoom = detail.session.room ?? '';
       setDate(detail.session.date);
       setStartTime(detail.session.startTime);
@@ -165,6 +177,23 @@ export default function SessionFormScreen() {
     const parsed = parseSessionDate(date);
     return Number.isFinite(parsed) ? parsed : null;
   }, [date]);
+
+  const knownPracticumNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    feed.practicums.forEach((item) => {
+      const label = formatPracticumLabel(item);
+      if (label) {
+        map[item.id] = label;
+      }
+    });
+    if (detail.practicum) {
+      const label = formatPracticumLabel(detail.practicum);
+      if (label) {
+        map[detail.practicum.id] = label;
+      }
+    }
+    return map;
+  }, [feed.practicums, detail.practicum]);
 
   const screenTitle = isEditing ? 'Ubah Sesi' : 'Tambah Sesi';
 
@@ -271,18 +300,21 @@ export default function SessionFormScreen() {
 
   const handleSelectPracticum = (id: string) => {
     setSelectedPracticumId(id);
+    setFormError(null);
     markTouched('practicum');
   };
 
   const handleSelectDateFromCalendar = (midnightMs: number | null) => {
     if (midnightMs !== null) {
       setDate(formatTimestampDisplay(midnightMs));
+      setFormError(null);
       markTouched('date');
     }
   };
 
   const handleSelectStartTime = (picked: string) => {
     setStartTime(picked);
+    setFormError(null);
     markTouched('startTime');
     if (!endTime || endTime <= picked) {
       setEndTime(addMinutesToTime(picked, DEFAULT_SESSION_DURATION_MINUTES));
@@ -292,6 +324,7 @@ export default function SessionFormScreen() {
 
   const handleSelectEndTime = (picked: string) => {
     setEndTime(picked);
+    setFormError(null);
     markTouched('endTime');
   };
 
@@ -299,6 +332,7 @@ export default function SessionFormScreen() {
     setLocationMode('lab');
     setLabId(lab.id);
     setRoom(lab.nama.slice(0, 60));
+    setFormError(null);
     markTouched('room');
   };
 
@@ -309,6 +343,7 @@ export default function SessionFormScreen() {
     if (switchingFromLab) {
       setRoom('');
     }
+    setFormError(null);
     markTouched('room');
   };
 
@@ -330,30 +365,47 @@ export default function SessionFormScreen() {
 
     savingRef.current = true;
     setSubmitting(true);
+    setSubmitPhase('saving');
     setFormError(null);
 
     try {
       const resolvedLabId =
         locationMode === 'lab' && !hasDanglingLab ? labId : undefined;
+      const practicumName = formatPracticumLabel(selectedPracticum) || undefined;
+      const saveOptions = {
+        onPhaseChange: setSubmitPhase,
+        knownPracticumNames,
+      };
 
       if (isEditing && sessionId) {
-        await updateSession(activePracticumId, sessionId, {
-          date,
-          startTime,
-          endTime,
-          room,
-          lab_id: resolvedLabId,
-        });
+        await updateSession(
+          activePracticumId,
+          sessionId,
+          {
+            date,
+            startTime,
+            endTime,
+            room,
+            lab_id: resolvedLabId,
+            practicumName,
+          },
+          saveOptions
+        );
         showToast('Jadwal sesi berhasil diperbarui', 'success');
         router.back();
       } else {
-        const createdId = await createSession(activePracticumId, {
-          date,
-          startTime,
-          endTime,
-          room,
-          lab_id: resolvedLabId,
-        });
+        const createdId = await createSession(
+          activePracticumId,
+          {
+            date,
+            startTime,
+            endTime,
+            room,
+            lab_id: resolvedLabId,
+            practicumName,
+          },
+          saveOptions
+        );
         showToast('Sesi baru berhasil ditambahkan', 'success');
         router.replace({
           pathname: '/asisten/session/[sessionId]',
@@ -367,6 +419,7 @@ export default function SessionFormScreen() {
     } finally {
       savingRef.current = false;
       setSubmitting(false);
+      setSubmitPhase('idle');
     }
   };
 
@@ -791,7 +844,10 @@ export default function SessionFormScreen() {
                   label="Nama ruang / lokasi pengganti"
                   placeholder="Contoh: Ruang Kuliah 302, Gedung B"
                   value={room}
-                  onChangeText={setRoom}
+                  onChangeText={(text) => {
+                    setRoom(text);
+                    setFormError(null);
+                  }}
                   onBlur={() => markTouched('room')}
                   error={locationError}
                   helper="Maksimal 60 karakter."
@@ -814,6 +870,13 @@ export default function SessionFormScreen() {
 
           <View style={[styles.footer, { borderTopColor: theme.border }]}>
             <View style={styles.footerContent}>
+              {submitting ? (
+                <Text style={[styles.submittingHint, { color: theme.textSecondary }]}>
+                  {submitPhase === 'checking'
+                    ? 'Memeriksa bentrok jadwal lintas praktikum…'
+                    : 'Menyimpan jadwal sesi…'}
+                </Text>
+              ) : null}
               <AppButton
                 label={isEditing ? 'Simpan perubahan' : 'Tambah sesi'}
                 onPress={handleSubmit}
@@ -953,5 +1016,10 @@ const styles = StyleSheet.create({
     maxWidth: 560,
     width: '100%',
     alignSelf: 'center',
+  },
+  submittingHint: {
+    ...Typography.caption,
+    textAlign: 'center',
+    marginBottom: Spacing.one,
   },
 });
