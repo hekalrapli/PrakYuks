@@ -17,7 +17,7 @@ import { db } from './firebase';
 import { LeaveClassification, LeaveRequest, LeaveStatus } from '../types/attendance';
 import { classifyLeaveReason } from './leaveClassifier';
 import { getHumanReadableErrorMessage, validateLeaveReason } from './errorHandler';
-import { notifyLeaveDecision } from './pushDispatcher';
+import { notifyLeaveDecision, notifyLeaveSubmitted } from './pushDispatcher';
 
 /**
  * Hasil klasifikasi AI disimpan di dokumen terpisah
@@ -105,6 +105,14 @@ export async function submitLeaveRequest(params: {
       status: 'pending',
       createdAt: serverTimestamp(),
     });
+
+    // Kirim notifikasi non-blocking ke asisten pengampu setelah izin tersimpan.
+    void notifyLeaveSubmitted({
+      practicumId,
+      sessionId,
+      praktikanName,
+      praktikanNim,
+    }).catch(() => undefined);
 
     return newRequest;
   } catch (error: any) {

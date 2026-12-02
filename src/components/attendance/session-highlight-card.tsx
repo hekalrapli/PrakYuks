@@ -4,7 +4,11 @@ import { SurfaceGradient } from '@/components/ui/orange-gradient';
 import { StatusDot, type StatusTone } from '@/components/ui/status-dot';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { formatSessionDateDisplay, getRelativeDateLabel } from '@/lib/session-date';
+import {
+  formatSessionDateDisplay,
+  getEffectiveSessionStatus,
+  getRelativeDateLabel,
+} from '@/lib/session-date';
 import type { Practicum, Session, SessionStatus } from '@/types/attendance';
 
 interface SessionHighlightCardProps {
@@ -29,8 +33,9 @@ export function SessionHighlightCard({
   onPress,
 }: SessionHighlightCardProps) {
   const theme = useTheme();
-  const meta = STATUS_META[session.status];
-  const eyebrow = session.status === 'open' ? 'Sesi berlangsung' : 'Sesi berikutnya';
+  const effectiveStatus = getEffectiveSessionStatus(session);
+  const meta = STATUS_META[effectiveStatus];
+  const eyebrow = effectiveStatus === 'open' ? 'Sesi berlangsung' : 'Sesi berikutnya';
   const displayDate = formatSessionDateDisplay(session.date);
   const relativeDate = getRelativeDateLabel(session.date);
   const dateLine = relativeDate ? `${relativeDate} · ${displayDate}` : displayDate;

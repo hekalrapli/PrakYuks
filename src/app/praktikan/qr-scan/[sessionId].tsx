@@ -28,6 +28,7 @@ import { useSessionDetail } from '@/hooks/use-session-detail';
 import { useSessionLeave } from '@/hooks/use-session-leave';
 import { useTheme } from '@/hooks/use-theme';
 import { parseQrPresencePayload } from '@/lib/qr-presence';
+import { getEffectiveSessionStatus } from '@/lib/session-date';
 import { formatTimestampToTime } from '@/services/attendanceService';
 import { formatRupiah } from '@/services/labService';
 import { useAuth } from '@/store/auth-context';
@@ -182,8 +183,10 @@ function PraktikanQrScanner({
     }
   };
 
+  const effectiveStatus = getEffectiveSessionStatus(session);
+
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
-    if (processingRef.current || session.status !== 'open' || myRecord) {
+    if (processingRef.current || effectiveStatus !== 'open' || myRecord) {
       return;
     }
 
@@ -309,8 +312,8 @@ function PraktikanQrScanner({
     );
   }
 
-  if (session.status !== 'open') {
-    const isUpcoming = session.status === 'upcoming';
+  if (effectiveStatus !== 'open') {
+    const isUpcoming = effectiveStatus === 'upcoming';
     return (
       <View style={[styles.sheet, { backgroundColor: theme.background }]}>
         <View style={styles.fallback}>
@@ -433,7 +436,7 @@ function PraktikanQrScanner({
             <Text style={[styles.sessionTitle, { color: theme.textPrimary }]}>
               {practicum.name}
             </Text>
-            <StatusBadge status={session.status} />
+            <StatusBadge status={getEffectiveSessionStatus(session)} />
           </View>
           <Text style={[styles.sessionMeta, { color: theme.textSecondary }]}>
             {practicum.className} · {session.room} · {session.startTime}–

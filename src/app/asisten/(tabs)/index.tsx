@@ -17,12 +17,13 @@ import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
 import {
   organizeSchedule,
+  type ScheduleDateRange,
   type ScheduleRow,
   type ScheduleStatusFilter,
 } from '@/lib/schedule-organizer';
 import {
   formatTimestampDisplay,
-  isSessionActiveNow,
+  getEffectiveSessionStatus,
   parseSessionDate,
 } from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
@@ -36,8 +37,20 @@ export default function AsistenScheduleScreen() {
     usePracticumFeed('asisten', profile?.uid);
 
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>('active');
+  const [dateRange, setDateRange] = useState<ScheduleDateRange>('all');
   const [selectedPracticumId, setSelectedPracticumId] = useState<string | null>(null);
   const [selectedDateMs, setSelectedDateMs] = useState<number | null>(null);
+
+  const handleChangeStatus = (nextStatus: ScheduleStatusFilter) => {
+    setStatusFilter(nextStatus);
+    if (selectedDateMs === null) {
+      if ((nextStatus === 'all' || nextStatus === 'closed') && dateRange === 'all') {
+        setDateRange('month');
+      } else if (nextStatus === 'active' && dateRange === 'month') {
+        setDateRange('all');
+      }
+    }
+  };
 
   const practicumById = useMemo(
     () => new Map(practicums.map((practicum) => [practicum.id, practicum])),
@@ -66,8 +79,9 @@ export default function AsistenScheduleScreen() {
         statusFilter,
         selectedPracticumId: activePracticumId,
         selectedDateMs,
+        dateRange,
       }),
-    [practicums, rows, statusFilter, activePracticumId, selectedDateMs]
+    [practicums, rows, statusFilter, activePracticumId, selectedDateMs, dateRange]
   );
 
   const scopedCounts = useMemo(() => {
@@ -82,13 +96,14 @@ export default function AsistenScheduleScreen() {
     });
     return {
       open: scoped.filter(
-        (row) => row.session.status === 'open' && isSessionActiveNow(row.session)
+        (row) => getEffectiveSessionStatus(row.session) === 'open'
       ).length,
       upcoming: scoped.filter(
-        (row) =>
-          row.session.status === 'upcoming' && isSessionActiveNow(row.session)
+        (row) => getEffectiveSessionStatus(row.session) === 'upcoming'
       ).length,
-      closed: scoped.filter((row) => row.session.status === 'closed').length,
+      closed: scoped.filter(
+        (row) => getEffectiveSessionStatus(row.session) === 'closed'
+      ).length,
     };
   }, [rows, activePracticumId, selectedDateMs]);
 
@@ -247,7 +262,7 @@ export default function AsistenScheduleScreen() {
           }
           description={`Terdapat ${organized.statusCounts.closed} sesi yang sudah ditutup. Anda dapat melihatnya pada tab Selesai.`}
           actionLabel={`Lihat sesi selesai (${organized.statusCounts.closed})`}
-          onAction={() => setStatusFilter('closed')}
+          onAction={() => handleChangeStatus('closed')}
         />
       );
     }
@@ -262,7 +277,7 @@ export default function AsistenScheduleScreen() {
           }
           description={`Jadwal sebelumnya sudah melewati waktu saat ini. Anda masih dapat melihat ${organized.statusCounts.all} sesi di tab Semua.`}
           actionLabel={`Lihat semua sesi (${organized.statusCounts.all})`}
-          onAction={() => setStatusFilter('all')}
+          onAction={() => handleChangeStatus('all')}
         />
       );
     }
@@ -277,7 +292,28 @@ export default function AsistenScheduleScreen() {
           }
           description={`Terdapat ${organized.statusCounts.active} sesi aktif pada filter ini. Cek pada tab Aktif.`}
           actionLabel={`Lihat sesi aktif (${organized.statusCounts.active})`}
-          onAction={() => setStatusFilter('active')}
+          onAction={() => handleChangeStatus('active')}
+        />
+      );
+    }
+
+    if (
+      selectedDateMs === null &&
+      dateRange !== 'all' &&
+      organized.rangeCounts.all > 0
+    ) {
+      const rangeLabel =
+        dateRange === 'today'
+          ? 'hari ini'
+          : dateRange === 'week'
+            ? '7 hari'
+            : '30 hari';
+      return (
+        <EmptyState
+          title={`Tidak ada sesi dalam rentang ${rangeLabel}`}
+          description={`Terdapat ${organized.rangeCounts.all} sesi di luar rentang ${rangeLabel}.`}
+          actionLabel={`Tampilkan semua tanggal (${organized.rangeCounts.all})`}
+          onAction={() => setDateRange('all')}
         />
       );
     }
@@ -306,10 +342,13 @@ export default function AsistenScheduleScreen() {
       {rows.length > 0 ? (
         <ScheduleFilterBar
           dateIndicators={organized.dateIndicators}
-          onChangeStatus={setStatusFilter}
+          dateRange={dateRange}
+          onChangeDateRange={setDateRange}
+          onChangeStatus={handleChangeStatus}
           onSelectDate={setSelectedDateMs}
           onSelectPracticum={setSelectedPracticumId}
           practicumOptions={organized.practicumOptions}
+          rangeCounts={organized.rangeCounts}
           selectedDateMs={selectedDateMs}
           selectedPracticumId={activePracticumId}
           statusCounts={organized.statusCounts}

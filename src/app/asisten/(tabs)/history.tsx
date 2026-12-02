@@ -22,7 +22,7 @@ import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
 import type { SchedulePracticumOption } from '@/lib/schedule-organizer';
-import { compareSessions } from '@/lib/session-date';
+import { compareSessions, getEffectiveSessionStatus } from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session } from '@/types/attendance';
 
@@ -49,7 +49,7 @@ export default function AsistenHistoryScreen() {
   const allClosedRows = useMemo<HistoryRow[]>(
     () =>
       sessions
-        .filter((session) => session.status === 'closed')
+        .filter((session) => getEffectiveSessionStatus(session) === 'closed')
         .flatMap((session) => {
           const practicum = practicumById.get(session.practicumId);
           return practicum ? [{ session, practicum }] : [];

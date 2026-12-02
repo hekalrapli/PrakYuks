@@ -7,6 +7,7 @@ import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import type {
   ScheduleDateIndicator,
+  ScheduleDateRange,
   SchedulePracticumOption,
   ScheduleStatusFilter,
 } from '@/lib/schedule-organizer';
@@ -22,6 +23,14 @@ interface ScheduleFilterBarProps {
     closed: number;
     all: number;
   };
+  dateRange?: ScheduleDateRange;
+  onChangeDateRange?: (next: ScheduleDateRange) => void;
+  rangeCounts?: {
+    today: number;
+    week: number;
+    month: number;
+    all: number;
+  };
   practicumOptions: SchedulePracticumOption[];
   selectedPracticumId: string | null;
   onSelectPracticum: (practicumId: string | null) => void;
@@ -30,15 +39,26 @@ interface ScheduleFilterBarProps {
   dateIndicators: Record<number, ScheduleDateIndicator>;
 }
 
+const DATE_RANGE_LABELS: Record<ScheduleDateRange, string> = {
+  today: 'Hari ini',
+  week: '7 Hari',
+  month: '30 Hari',
+  all: 'Semua tanggal',
+};
+
 /**
  * Panel filter terpadu untuk tab Jadwal Praktikan & Asisten:
  * - Baris 1: SegmentedControl status (`Aktif`, `Selesai`, `Semua`).
- * - Baris 2: Dua tombol dropdown sejajar — Praktikum & Kalender Tanggal (dengan reset cepat).
+ * - Baris 2: Dua tombol dropdown sejajar — Praktikum & Tanggal/Rentang
+ *   (membuka modal dengan preset Hari ini / 7 Hari / 30 Hari / Semua tanggal + kalender kustom).
  */
 export function ScheduleFilterBar({
   statusFilter,
   onChangeStatus,
   statusCounts,
+  dateRange = 'all',
+  onChangeDateRange,
+  rangeCounts,
   practicumOptions,
   selectedPracticumId,
   onSelectPracticum,
@@ -70,7 +90,15 @@ export function ScheduleFilterBar({
 
   const showPracticumDropdown = practicumOptions.length > 1;
   const dateLabel =
-    selectedDateMs !== null ? formatShortDateLabel(selectedDateMs) : 'Semua tanggal';
+    selectedDateMs !== null
+      ? formatShortDateLabel(selectedDateMs)
+      : DATE_RANGE_LABELS[dateRange];
+  const hasDateFilter = selectedDateMs !== null || dateRange !== 'all';
+
+  const handleClearDateFilter = () => {
+    onSelectDate(null);
+    onChangeDateRange?.('all');
+  };
 
   return (
     <View style={styles.wrapper}>
@@ -100,10 +128,10 @@ export function ScheduleFilterBar({
 
           <DropdownTrigger
             accessibilityLabel={`Filter tanggal: ${dateLabel}`}
-            active={selectedDateMs !== null}
+            active={hasDateFilter}
             icon={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
             label={dateLabel}
-            onClear={selectedDateMs !== null ? () => onSelectDate(null) : undefined}
+            onClear={hasDateFilter ? handleClearDateFilter : undefined}
             onPress={() => setCalendarModalOpen(true)}
           />
         </View>
@@ -120,8 +148,11 @@ export function ScheduleFilterBar({
 
       <CalendarDateModal
         dateIndicators={dateIndicators}
+        dateRange={dateRange}
         onClose={() => setCalendarModalOpen(false)}
         onSelectDate={onSelectDate}
+        onSelectDateRange={onChangeDateRange}
+        rangeCounts={rangeCounts}
         selectedDateMs={selectedDateMs}
         visible={calendarModalOpen}
       />

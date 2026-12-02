@@ -8,6 +8,7 @@ import { usePracticumParticipants } from '@/hooks/use-practicum-participants';
 import { useSessionAttendance } from '@/hooks/use-session-attendance';
 import { useSessionLeave } from '@/hooks/use-session-leave';
 import { buildRecapEntries, type RecapEntry } from '@/lib/recap';
+import { getEffectiveSessionStatus } from '@/lib/session-date';
 import { recordManualAttendanceByAsprak } from '@/services/attendanceService';
 import { formatRupiah } from '@/services/labService';
 import { findLaboratoryForSession } from '@/services/laboratoryService';
@@ -57,7 +58,8 @@ export function AttendanceRecap({ practicum, session }: AttendanceRecapProps) {
 
   const canManageSession =
     profile?.role === 'asisten' && practicum.assistantId === profile.uid;
-  const canManualAttend = canManageSession && session.status === 'open';
+  const canManualAttend =
+    canManageSession && getEffectiveSessionStatus(session) === 'open';
 
   const handleManualAttend = async (entry: RecapEntry) => {
     if (!profile?.uid) {

@@ -5,6 +5,7 @@ import { useTheme } from '@/hooks/use-theme';
 import {
   formatSessionDateDisplay,
   formatShortDateLabel,
+  getEffectiveSessionStatus,
   parseSessionDate,
 } from '@/lib/session-date';
 import type { Practicum, Session, SessionStatus } from '@/types/attendance';
@@ -41,11 +42,12 @@ export function ScheduleListItem({
   onPress,
 }: ScheduleListItemProps) {
   const theme = useTheme();
-  const statusLabel = STATUS_LABEL[session.status];
+  const effectiveStatus = getEffectiveSessionStatus(session);
+  const statusLabel = STATUS_LABEL[effectiveStatus];
   const resolvedAssistant = assistantName ?? practicum.assistantName;
 
-  const isOpen = session.status === 'open';
-  const isClosed = session.status === 'closed';
+  const isOpen = effectiveStatus === 'open';
+  const isClosed = effectiveStatus === 'closed';
 
   const cardBackground = isClosed ? theme.surfaceSubtle : theme.surface;
   const cardBorderColor = isOpen ? theme.success : theme.border;

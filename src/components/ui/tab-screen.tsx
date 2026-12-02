@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Radius, Shadow, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/store/auth-context';
+import { NotificationBellButton } from './notification-bell-button';
 import { AmbientTopGlow } from './orange-gradient';
 import { ScreenHeader } from './screen-header';
 import { ThemeToggle } from './theme-toggle';
@@ -82,7 +83,12 @@ export function TabScreen({ title, children }: { title: string; children: ReactN
             </View>
           </Pressable>
         }
-        right={<ThemeToggle />}
+        right={
+          <View style={styles.rightActions}>
+            <NotificationBellButton />
+            <ThemeToggle />
+          </View>
+        }
       />
       <View style={styles.content}>{children}</View>
     </View>
@@ -92,6 +98,11 @@ export function TabScreen({ title, children }: { title: string; children: ReactN
 const styles = StyleSheet.create({
   container: { flex: 1 },
   content: { flex: 1 },
+  rightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   avatarButton: {
     width: 44,
     height: 44,

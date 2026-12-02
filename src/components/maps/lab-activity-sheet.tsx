@@ -19,6 +19,7 @@ import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
 import { buildLabSchedule, type LabScheduleEntry } from '@/lib/lab-schedule';
+import { getEffectiveSessionStatus } from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
 import type { UserRole } from '@/types/attendance';
 import type { Laboratory } from '@/types/location';
@@ -233,7 +234,11 @@ function LabActivitySheetContent({
                         key={`${entry.practicum.id}-${entry.session.id}`}
                         entry={entry}
                         onOpen={() => openSession(entry)}
-                        state={entry.session.status === 'closed' ? 'closed' : 'upcoming'}
+                        state={
+                          getEffectiveSessionStatus(entry.session) === 'closed'
+                            ? 'closed'
+                            : 'upcoming'
+                        }
                       />
                     ))}
                   </View>

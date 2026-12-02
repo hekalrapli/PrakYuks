@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { compareSessions } from '../lib/session-date';
 import {
+  autoCloseOverdueSessions,
   subscribeAsistenPracticums,
   subscribePraktikanPracticums,
   subscribePracticumSessions,
@@ -127,6 +128,13 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
     Object.values(sessionsByPracticum).forEach((items) => list.push(...items));
     return list.sort(compareSessions);
   }, [sessionsByPracticum]);
+
+  useEffect(() => {
+    if (role !== 'asisten' || sessions.length === 0) {
+      return;
+    }
+    void autoCloseOverdueSessions(sessions);
+  }, [role, sessions]);
 
   const retry = useCallback(() => {
     setPracticumAttempt((value) => value + 1);

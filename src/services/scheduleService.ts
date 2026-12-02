@@ -23,6 +23,7 @@ import {
 
 import type { Practicum, Session, SessionStatus } from '../types/attendance';
 import type { UserProfile } from '../types/auth';
+import { isSessionOverdue } from '../lib/session-date';
 import { getHumanReadableErrorMessage } from './errorHandler';
 import { auth, db } from './firebase';
 import {
@@ -237,7 +238,7 @@ export async function openSession(practicumId: string, sessionId: string): Promi
 }
 
 /**
- * FR-05: menutup sesi (open -> closed).
+ * FR-05: menutup sesi (open/upcoming -> closed).
  */
 export async function closeSession(practicumId: string, sessionId: string): Promise<void> {
   try {
@@ -248,6 +249,41 @@ export async function closeSession(practicumId: string, sessionId: string): Prom
   } catch (error) {
     throw new Error(getHumanReadableErrorMessage(error));
   }
+}
+
+const attemptedAutoCloseKeys = new Set<string>();
+
+/**
+ * Menutup otomatis sesi milik asisten yang tanggalnya sudah lewat dari hari ini
+ * (baik yang berstatus `open` maupun `upcoming`) agar status di Firestore
+ * langsung konsisten dengan status efektif di aplikasi.
+ */
+export async function autoCloseOverdueSessions(sessions: Session[]): Promise<void> {
+  const now = new Date();
+  const overdue = sessions.filter((session) => {
+    if (!isSessionOverdue(session, now)) {
+      return false;
+    }
+    const key = `${session.practicumId}/${session.id}`;
+    if (attemptedAutoCloseKeys.has(key)) {
+      return false;
+    }
+    attemptedAutoCloseKeys.add(key);
+    return true;
+  });
+
+  if (overdue.length === 0) {
+    return;
+  }
+
+  await Promise.allSettled(
+    overdue.map((session) =>
+      updateDoc(doc(db, 'practicums', session.practicumId, 'sessions', session.id), {
+        status: 'closed',
+        closedAt: 'Otomatis',
+      })
+    )
+  );
 }
 
 const MAX_BATCH_OPERATIONS = 400;

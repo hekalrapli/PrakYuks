@@ -1,4 +1,4 @@
-import type { Session } from '../types/attendance';
+import type { Session, SessionStatus } from '../types/attendance';
 
 const MONTHS: Record<string, number> = {
   jan: 0,
@@ -290,31 +290,43 @@ export function isSessionPast(session: Session, now = new Date()): boolean {
 }
 
 /**
- * Menentukan apakah sesi layak tampil pada filter "Aktif":
- * - `closed`: tidak pernah aktif.
- * - `upcoming`: aktif hanya bila waktu selesainya belum melewati waktu sekarang.
- * - `open`: aktif bila tanggalnya hari ini atau mendatang (tetap muncul meski
- *   jam selesai hari ini baru lewat saat sesi masih dibuka/lembur), tetapi tidak
- *   lagi tampil di filter "Aktif" jika tanggalnya sudah lewat hari (tetap tersedia di "Semua").
+ * Mengembalikan true bila tanggal kalender sesi sudah lebih awal dari hari ini
+ * (`date < todayMidnight`). Tanggal yang tidak bisa diparse mengembalikan false.
+ */
+export function isSessionDateBeforeToday(date: string, now = new Date()): boolean {
+  const midnight = parseSessionDate(date);
+  if (!Number.isFinite(midnight)) {
+    return false;
+  }
+  return midnight < getStartOfDayTimestamp(now);
+}
+
+/**
+ * Mengembalikan true bila sesi belum ditutup (`open` / `upcoming`) di Firestore,
+ * namun tanggal jadwalnya sudah lewat dari hari ini sehingga harus otomatis ditutup.
+ */
+export function isSessionOverdue(session: Session, now = new Date()): boolean {
+  return session.status !== 'closed' && isSessionDateBeforeToday(session.date, now);
+}
+
+/**
+ * Status efektif sesi: setiap sesi yang tanggalnya sudah lewat dari hari ini
+ * (baik `open` maupun `upcoming`) otomatis diperlakukan sebagai `closed` ("Ditutup").
+ */
+export function getEffectiveSessionStatus(
+  session: Session,
+  now = new Date()
+): SessionStatus {
+  if (isSessionOverdue(session, now)) {
+    return 'closed';
+  }
+  return session.status;
+}
+
+/**
+ * Menentukan apakah sesi aktif (bukan `closed` dan tanggalnya hari ini/mendatang).
+ * Menjamin invarian: Aktif + Selesai === Semua.
  */
 export function isSessionActiveNow(session: Session, now = new Date()): boolean {
-  if (session.status === 'closed') {
-    return false;
-  }
-
-  const midnight = parseSessionDate(session.date);
-  if (!Number.isFinite(midnight)) {
-    return true;
-  }
-
-  const todayMidnight = getStartOfDayTimestamp(now);
-  if (midnight < todayMidnight) {
-    return false;
-  }
-
-  if (session.status === 'open') {
-    return true;
-  }
-
-  return !isSessionPast(session, now);
+  return getEffectiveSessionStatus(session, now) !== 'closed';
 }

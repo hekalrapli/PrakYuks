@@ -6,7 +6,10 @@ import { AppButton } from '@/components/ui/app-button';
 import { DraggableModalSheet } from '@/components/ui/draggable-sheet';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import type { ScheduleDateIndicator } from '@/lib/schedule-organizer';
+import type {
+  ScheduleDateIndicator,
+  ScheduleDateRange,
+} from '@/lib/schedule-organizer';
 import {
   formatMonthYearLabel,
   getStartOfDayTimestamp,
@@ -19,16 +22,25 @@ interface CalendarDateModalProps {
   visible: boolean;
   selectedDateMs: number | null;
   dateIndicators?: Record<number, ScheduleDateIndicator>;
-  /** `'filter'` menampilkan opsi "Semua tanggal"; `'pick'` untuk memilih tanggal formulir (Hari ini / Besok). */
+  /** `'filter'` menampilkan preset rentang waktu & kalender kustom; `'pick'` untuk formulir sesi. */
   mode?: 'filter' | 'pick';
   title?: string;
+  dateRange?: ScheduleDateRange;
+  rangeCounts?: {
+    today: number;
+    week: number;
+    month: number;
+    all: number;
+  };
+  onSelectDateRange?: (next: ScheduleDateRange) => void;
   onSelectDate: (midnightMs: number | null) => void;
   onClose: () => void;
 }
 
 /**
  * Bottom sheet kalender bulanan murni React Native dengan pegangan tarik-untuk-tutup.
- * Mendukung mode filter jadwal maupun mode pilih tanggal saat menambah/mengubah sesi.
+ * Mendukung mode filter jadwal (preset Hari ini / 7 Hari / 30 Hari / Semua tanggal + tanggal kustom)
+ * maupun mode pilih tanggal saat menambah/mengubah sesi.
  */
 export function CalendarDateModal({
   visible,
@@ -36,6 +48,9 @@ export function CalendarDateModal({
   dateIndicators = {},
   mode = 'filter',
   title,
+  dateRange,
+  rangeCounts,
+  onSelectDateRange,
   onSelectDate,
   onClose,
 }: CalendarDateModalProps) {
@@ -57,9 +72,12 @@ export function CalendarDateModal({
         {visible ? (
           <CalendarSheetContent
             dateIndicators={dateIndicators}
+            dateRange={dateRange}
             mode={mode}
             onClose={onClose}
             onSelectDate={onSelectDate}
+            onSelectDateRange={onSelectDateRange}
+            rangeCounts={rangeCounts}
             selectedDateMs={selectedDateMs}
             title={title}
           />
@@ -105,6 +123,9 @@ function CalendarSheetContent({
   dateIndicators = {},
   mode = 'filter',
   title,
+  dateRange = 'all',
+  rangeCounts,
+  onSelectDateRange,
   onSelectDate,
   onClose,
 }: Omit<CalendarDateModalProps, 'visible'>) {
@@ -123,8 +144,21 @@ function CalendarSheetContent({
   );
 
   const hasIndicators = Object.keys(dateIndicators).length > 0;
+  const showRangePresets = mode === 'filter' && Boolean(onSelectDateRange);
   const resolvedTitle =
     title ?? (mode === 'pick' ? 'Pilih Tanggal Sesi' : 'Filter Tanggal');
+
+  const presetOptions = useMemo<
+    { value: ScheduleDateRange; label: string; count?: number }[]
+  >(
+    () => [
+      { value: 'today', label: 'Hari ini', count: rangeCounts?.today },
+      { value: 'week', label: '7 Hari', count: rangeCounts?.week },
+      { value: 'month', label: '30 Hari', count: rangeCounts?.month },
+      { value: 'all', label: 'Semua tanggal', count: rangeCounts?.all },
+    ],
+    [rangeCounts?.today, rangeCounts?.week, rangeCounts?.month, rangeCounts?.all]
+  );
 
   const handlePrevMonth = () => {
     setViewMonth((prev) =>
@@ -144,6 +178,12 @@ function CalendarSheetContent({
 
   const handlePick = (midnightMs: number | null) => {
     onSelectDate(midnightMs);
+    onClose();
+  };
+
+  const handlePickPreset = (nextRange: ScheduleDateRange) => {
+    onSelectDate(null);
+    onSelectDateRange?.(nextRange);
     onClose();
   };
 
@@ -177,6 +217,54 @@ function CalendarSheetContent({
           </Text>
         </Pressable>
       </View>
+
+      {showRangePresets ? (
+        <View style={styles.presetBlock}>
+          <Text style={[styles.sectionHint, { color: theme.textSecondary }]}>
+            Rentang cepat
+          </Text>
+          <View style={styles.presetGrid}>
+            {presetOptions.map((option) => {
+              const active =
+                (selectedDateMs === null && dateRange === option.value) ||
+                (option.value === 'today' && selectedDateMs === todayMs);
+              const label =
+                option.count !== undefined
+                  ? `${option.label} (${option.count})`
+                  : option.label;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => handlePickPreset(option.value)}
+                  style={({ pressed }) => [
+                    styles.presetChip,
+                    {
+                      backgroundColor: active
+                        ? theme.primary
+                        : theme.surfaceSubtle,
+                      borderColor: active ? theme.primary : theme.border,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.presetChipText,
+                      { color: active ? theme.onPrimary : theme.textPrimary },
+                    ]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={[styles.sectionHint, { color: theme.textSecondary }]}>
+            Atau pilih tanggal tertentu
+          </Text>
+        </View>
+      ) : null}
 
       <View style={styles.monthBar}>
         <Pressable
@@ -309,30 +397,32 @@ function CalendarSheetContent({
         </View>
       ) : null}
 
-      <View style={styles.footerActions}>
-        <View style={styles.footerBtn}>
-          <AppButton
-            label="Hari ini"
-            onPress={() => handlePick(todayMs)}
-            variant="secondary"
-          />
-        </View>
-        <View style={styles.footerBtn}>
-          {mode === 'pick' ? (
+      {!showRangePresets ? (
+        <View style={styles.footerActions}>
+          <View style={styles.footerBtn}>
             <AppButton
-              label="Besok"
-              onPress={() => handlePick(tomorrowMs)}
+              label="Hari ini"
+              onPress={() => handlePick(todayMs)}
               variant="secondary"
             />
-          ) : (
-            <AppButton
-              label="Semua tanggal"
-              onPress={() => handlePick(null)}
-              variant={selectedDateMs !== null ? 'primary' : 'secondary'}
-            />
-          )}
+          </View>
+          <View style={styles.footerBtn}>
+            {mode === 'pick' ? (
+              <AppButton
+                label="Besok"
+                onPress={() => handlePick(tomorrowMs)}
+                variant="secondary"
+              />
+            ) : (
+              <AppButton
+                label="Semua tanggal"
+                onPress={() => handlePick(null)}
+                variant={selectedDateMs !== null ? 'primary' : 'secondary'}
+              />
+            )}
+          </View>
         </View>
-      </View>
+      ) : null}
     </DraggableModalSheet>
   );
 }
@@ -376,6 +466,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.one,
   },
   closeLabel: { ...Typography.label },
+  presetBlock: {
+    gap: Spacing.two,
+    marginBottom: Spacing.one,
+  },
+  sectionHint: {
+    ...Typography.caption,
+    fontWeight: '600',
+  },
+  presetGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  presetChip: {
+    width: '48%',
+    flexGrow: 1,
+    minHeight: 40,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.two + 2,
+    paddingVertical: Spacing.two,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  presetChipText: {
+    ...Typography.caption,
+    fontWeight: '700',
+  },
   monthBar: {
     flexDirection: 'row',
     alignItems: 'center',

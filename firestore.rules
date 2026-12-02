@@ -80,11 +80,13 @@ service cloud.firestore {
 
     // ---------- Users ----------
     match /users/{uid} {
-      // Pemilik membaca profilnya sendiri; asisten tetap membaca profil peserta;
+      // Pemilik membaca profilnya sendiri; asisten membaca profil peserta;
+      // praktikan dapat membaca profil asisten (untuk pengiriman push pengajuan izin);
       // aslab dapat membaca profil praktikan, asisten, dan aslab (dibatasi limit <= 50 untuk query).
       allow get: if signedIn() && (
         request.auth.uid == uid
         || isAsisten()
+        || (isPraktikan() && resource.data.role == 'asisten')
         || (isAslab() && resource.data.role in ['praktikan', 'asisten', 'aslab'])
       );
       allow list: if signedIn() && (
@@ -121,6 +123,34 @@ service cloud.firestore {
             || isValidFcmTokens(request.resource.data.fcm_tokens));
 
       allow delete: if false;
+
+      // ---------- Kotak Masuk Notifikasi Pengguna ----------
+      match /notifications/{notifId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+
+        allow create: if signedIn()
+          && request.resource.data.keys().hasAll(['type','title','body','data','read','createdAt'])
+          && request.resource.data.keys().hasOnly(['type','title','body','data','read','createdAt'])
+          && str(request.resource.data.type, 1, 50)
+          && str(request.resource.data.title, 1, 120)
+          && str(request.resource.data.body, 1, 400)
+          && request.resource.data.data is map
+          && request.resource.data.read == false
+          && request.resource.data.createdAt == request.time
+          && (
+            request.auth.uid == uid
+            || isAsisten()
+            || isAslab()
+            || (isPraktikan() && userDoc(uid).data.role == 'asisten')
+          );
+
+        allow update: if signedIn()
+          && request.auth.uid == uid
+          && onlyChanges(['read'])
+          && request.resource.data.read == true;
+
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
     }
 
     // ---------- Laboratorium & Geofence ----------
@@ -207,7 +237,7 @@ service cloud.firestore {
           (resource.data.status == 'upcoming' && request.resource.data.status == 'open'
              && onlyChanges(['status','openedAt']))
           ||
-          (resource.data.status == 'open' && request.resource.data.status == 'closed'
+          (resource.data.status in ['upcoming', 'open'] && request.resource.data.status == 'closed'
              && onlyChanges(['status','closedAt']))
         );
 

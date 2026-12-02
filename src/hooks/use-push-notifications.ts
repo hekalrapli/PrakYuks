@@ -69,6 +69,9 @@ export const NOTIFICATION_EVENT_ROUTES: Record<
     praktikan: '/praktikan/session/[sessionId]',
     asisten: '/asisten/session/[sessionId]',
   },
+  leave_submitted: {
+    asisten: '/asisten/session/[sessionId]',
+  },
   leave_decision: {
     praktikan: '/praktikan/session/[sessionId]',
     asisten: '/asisten/session/[sessionId]',
@@ -148,15 +151,17 @@ export function resolveNotificationNavigation(
       ? '/asisten/session/[sessionId]'
       : '/praktikan/session/[sessionId]');
 
+  const openLeaveTab =
+    (target.type === 'leave_decision' && role === 'praktikan') ||
+    (target.type === 'leave_submitted' && role === 'asisten');
+
   return {
     kind: 'session',
     pathname,
     params: {
       sessionId,
       practicumId,
-      ...(target.type === 'leave_decision' && role === 'praktikan'
-        ? { tab: 'izin' }
-        : {}),
+      ...(openLeaveTab ? { tab: 'izin' } : {}),
     },
   };
 }

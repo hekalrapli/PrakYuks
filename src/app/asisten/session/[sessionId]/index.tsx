@@ -12,9 +12,10 @@ import { useAuth } from '@/store/auth-context';
 export default function AsistenSessionScreen() {
   const router = useRouter();
   const { profile } = useAuth();
-  const { sessionId, practicumId } = useLocalSearchParams<{
+  const { sessionId, practicumId, tab } = useLocalSearchParams<{
     sessionId: string;
     practicumId?: string;
+    tab?: string;
   }>();
 
   const { practicum, session, loading, error, retry } = useSessionDetail(
@@ -71,7 +72,12 @@ export default function AsistenSessionScreen() {
 
   return (
     <DetailScreen title="Kelola Sesi">
-      <SessionDetail role="asisten" practicum={practicum} session={session} />
+      <SessionDetail
+        role="asisten"
+        practicum={practicum}
+        session={session}
+        initialTab={tab === 'izin' ? 'izin' : undefined}
+      />
     </DetailScreen>
   );
 }

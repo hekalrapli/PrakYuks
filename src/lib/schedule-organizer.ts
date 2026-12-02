@@ -2,6 +2,7 @@ import type { Practicum, Session } from '@/types/attendance';
 import {
   compareSessions,
   formatSessionDateDisplay,
+  getEffectiveSessionStatus,
   getRelativeDateLabel,
   getSessionDateGroupKey,
   getStartOfDayTimestamp,
@@ -11,7 +12,29 @@ import {
 } from './session-date';
 
 export type ScheduleStatusFilter = 'active' | 'closed' | 'all';
+export type ScheduleDateRange = 'today' | 'week' | 'month' | 'all';
 export type ScheduleDateIndicator = 'open' | 'upcoming' | 'closed';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function matchesDateRange(
+  session: Session,
+  range: ScheduleDateRange,
+  todayMidnight: number
+): boolean {
+  if (range === 'all') {
+    return true;
+  }
+  const parsed = parseSessionDate(session.date);
+  if (!Number.isFinite(parsed)) {
+    return range !== 'today';
+  }
+  if (range === 'today') {
+    return parsed === todayMidnight;
+  }
+  const windowDays = range === 'week' ? 7 : 30;
+  return Math.abs(parsed - todayMidnight) <= windowDays * DAY_MS;
+}
 
 export interface ScheduleRow {
   session: Session;
@@ -49,6 +72,12 @@ export interface OrganizedSchedule {
     closed: number;
     all: number;
   };
+  rangeCounts: {
+    today: number;
+    week: number;
+    month: number;
+    all: number;
+  };
   practicumOptions: SchedulePracticumOption[];
   /** Peta timestamp tengah malam lokal -> status tertinggi pada tanggal tsb (untuk titik kalender). */
   dateIndicators: Record<number, ScheduleDateIndicator>;
@@ -72,7 +101,7 @@ function matchesStatusFilter(
     return isSessionActiveNow(session, now);
   }
   if (filter === 'closed') {
-    return session.status === 'closed';
+    return getEffectiveSessionStatus(session, now) === 'closed';
   }
   return true;
 }
@@ -362,10 +391,12 @@ export function organizeSchedule(params: {
   statusFilter: ScheduleStatusFilter;
   selectedPracticumId: string | null;
   selectedDateMs?: number | null;
+  dateRange?: ScheduleDateRange;
   now?: Date;
 }): OrganizedSchedule {
   const { practicums, rows, statusFilter } = params;
   const selectedDateMs = params.selectedDateMs ?? null;
+  const dateRange = params.dateRange ?? 'all';
   const selectedPracticumId =
     params.selectedPracticumId &&
     practicums.some((item) => item.id === params.selectedPracticumId)
@@ -397,7 +428,7 @@ export function organizeSchedule(params: {
     isSessionActiveNow(row.session, now)
   );
   const closedRows = dateAndPracticumRows.filter(
-    (row) => row.session.status === 'closed'
+    (row) => getEffectiveSessionStatus(row.session, now) === 'closed'
   );
 
   const statusCounts = {
@@ -406,12 +437,32 @@ export function organizeSchedule(params: {
     all: dateAndPracticumRows.length,
   };
 
-  const filteredRows =
+  const statusScopedRows =
     statusFilter === 'active'
       ? activeRows
       : statusFilter === 'closed'
         ? closedRows
         : dateAndPracticumRows;
+
+  const rangeCounts = {
+    today: statusScopedRows.filter((row) =>
+      matchesDateRange(row.session, 'today', todayMidnight)
+    ).length,
+    week: statusScopedRows.filter((row) =>
+      matchesDateRange(row.session, 'week', todayMidnight)
+    ).length,
+    month: statusScopedRows.filter((row) =>
+      matchesDateRange(row.session, 'month', todayMidnight)
+    ).length,
+    all: statusScopedRows.length,
+  };
+
+  const filteredRows =
+    selectedDateMs === null
+      ? statusScopedRows.filter((row) =>
+          matchesDateRange(row.session, dateRange, todayMidnight)
+        )
+      : statusScopedRows;
 
   const highlight =
     statusFilter === 'closed' ? null : pickHighlightRow(filteredRows, now);
@@ -430,10 +481,14 @@ export function organizeSchedule(params: {
     sections = groupRowsByDate(remainingRows, 'desc', now);
   } else {
     const extraOpenRows = remainingRows
-      .filter((row) => row.session.status === 'open')
+      .filter(
+        (row) => row.session.status === 'open' && isSessionActiveNow(row.session, now)
+      )
       .sort((a, b) => compareByProximityToNow(a, b, nowMs));
 
-    const nonOpenRows = remainingRows.filter((row) => row.session.status !== 'open');
+    const nonOpenRows = remainingRows.filter(
+      (row) => !(row.session.status === 'open' && isSessionActiveNow(row.session, now))
+    );
 
     const todayAndFutureRows: ScheduleRow[] = [];
     const pastRows: ScheduleRow[] = [];
@@ -471,6 +526,7 @@ export function organizeSchedule(params: {
 
   return {
     statusCounts,
+    rangeCounts,
     practicumOptions,
     dateIndicators,
     highlight,

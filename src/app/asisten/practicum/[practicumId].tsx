@@ -16,7 +16,11 @@ import {
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumDetail } from '@/hooks/use-practicum-detail';
 import { useTheme } from '@/hooks/use-theme';
-import { compareSessions, isSessionActiveNow } from '@/lib/session-date';
+import {
+  compareSessions,
+  getEffectiveSessionStatus,
+  isSessionActiveNow,
+} from '@/lib/session-date';
 import { useAuth } from '@/store/auth-context';
 import type { SessionStatus } from '@/types/attendance';
 
@@ -63,12 +67,15 @@ export default function AsistenClassDetailScreen() {
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
 
   const sortedSessions = useMemo(() => {
+    const now = new Date();
     return [...sessions].sort((a, b) => {
-      const rankDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
+      const statusA = getEffectiveSessionStatus(a, now);
+      const statusB = getEffectiveSessionStatus(b, now);
+      const rankDiff = STATUS_PRIORITY[statusA] - STATUS_PRIORITY[statusB];
       if (rankDiff !== 0) {
         return rankDiff;
       }
-      if (a.status === 'closed') {
+      if (statusA === 'closed') {
         return compareSessions(b, a);
       }
       return compareSessions(a, b);
@@ -82,7 +89,9 @@ export default function AsistenClassDetailScreen() {
     if (sessionFilter === 'active') {
       return sortedSessions.filter((s) => isSessionActiveNow(s));
     }
-    return sortedSessions.filter((s) => s.status === 'closed');
+    return sortedSessions.filter(
+      (s) => getEffectiveSessionStatus(s) === 'closed'
+    );
   }, [sortedSessions, sessionFilter]);
 
   if (!practicumId) {
@@ -143,7 +152,9 @@ export default function AsistenClassDetailScreen() {
 
   const studentIds = practicum.studentIds ?? [];
   const activeCount = sessions.filter((s) => isSessionActiveNow(s)).length;
-  const closedCount = sessions.filter((s) => s.status === 'closed').length;
+  const closedCount = sessions.filter(
+    (s) => getEffectiveSessionStatus(s) === 'closed'
+  ).length;
 
   const tabOptions: SegmentOption<ClassTab>[] = [
     { value: 'sesi', label: 'Daftar Sesi', count: sessions.length },

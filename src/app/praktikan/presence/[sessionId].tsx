@@ -32,6 +32,7 @@ import { useSessionAttendance } from '@/hooks/use-session-attendance';
 import { useSessionDetail } from '@/hooks/use-session-detail';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDistanceMeters } from '@/lib/format-distance';
+import { getEffectiveSessionStatus } from '@/lib/session-date';
 import { formatTimestampToTime } from '@/services/attendanceService';
 import { formatRupiah } from '@/services/labService';
 import { findLaboratoryForSession } from '@/services/laboratoryService';
@@ -173,12 +174,14 @@ export default function PraktikanPresenceScreen() {
     return <Redirect href="/praktikan" />;
   }
 
+  const effectiveStatus = getEffectiveSessionStatus(session);
+
   const handleSubmit = async () => {
     if (!profile || !laboratory || submitting) {
       return;
     }
 
-    if (session.status !== 'open') {
+    if (effectiveStatus !== 'open') {
       showToast('Sesi belum dibuka atau sudah ditutup.', 'error');
       return;
     }
@@ -257,10 +260,10 @@ export default function PraktikanPresenceScreen() {
     if (myRecord) {
       return { label: 'Kehadiran sudah dicatat', disabled: true, loading: false };
     }
-    if (session.status === 'upcoming') {
+    if (effectiveStatus === 'upcoming') {
       return { label: 'Sesi belum dibuka', disabled: true, loading: false };
     }
-    if (session.status === 'closed') {
+    if (effectiveStatus === 'closed') {
       return { label: 'Sesi telah ditutup', disabled: true, loading: false };
     }
     if (locationLoading || permission === 'checking') {
@@ -302,7 +305,7 @@ export default function PraktikanPresenceScreen() {
               <Text style={[styles.date, { color: theme.textSecondary }]}>
                 {session.date} · {session.startTime}–{session.endTime} WIB
               </Text>
-              <StatusBadge status={session.status} />
+              <StatusBadge status={getEffectiveSessionStatus(session)} />
             </View>
             <Text style={[styles.title, { color: theme.textPrimary }]}>
               {practicum.name}
@@ -446,11 +449,11 @@ export default function PraktikanPresenceScreen() {
               />
             ) : method === 'qr' ? (
               <AppButton
-                disabled={session.status !== 'open'}
+                disabled={effectiveStatus !== 'open'}
                 label={
-                  session.status === 'open'
+                  effectiveStatus === 'open'
                     ? 'Buka Pemindai QR'
-                    : session.status === 'upcoming'
+                    : effectiveStatus === 'upcoming'
                       ? 'Sesi belum dibuka'
                       : 'Sesi telah ditutup'
                 }

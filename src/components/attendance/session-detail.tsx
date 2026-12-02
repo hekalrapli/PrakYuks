@@ -17,6 +17,7 @@ import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useSessionAttendance } from '@/hooks/use-session-attendance';
 import { useSessionLeave } from '@/hooks/use-session-leave';
 import { useTheme } from '@/hooks/use-theme';
+import { getEffectiveSessionStatus, isSessionOverdue } from '@/lib/session-date';
 import { formatTimestampToTime } from '@/services/attendanceService';
 import {
   closeSession,
@@ -52,6 +53,9 @@ export function SessionDetail({
   const isAsisten = role === 'asisten';
   const canManage = isAsisten && profile?.uid === practicum.assistantId;
   const assistantName = practicum.assistantName ?? (isAsisten ? profile?.name : undefined);
+  const effectiveStatus = getEffectiveSessionStatus(session);
+  const wasAutoClosed =
+    isSessionOverdue(session) || session.closedAt === 'Otomatis';
 
   const [tabSelection, setTabSelection] = useState<{
     source: SessionTab | undefined;
@@ -244,7 +248,7 @@ export function SessionDetail({
                 <Text style={[styles.date, { color: theme.textSecondary }]}>
                   {session.date}
                 </Text>
-                <StatusBadge status={session.status} />
+                <StatusBadge status={effectiveStatus} />
               </View>
               <Text style={[styles.title, { color: theme.textPrimary }]}>
                 {practicum.name}
@@ -276,7 +280,8 @@ export function SessionDetail({
 
             <StatusGuidance
               role={role}
-              status={session.status}
+              status={effectiveStatus}
+              autoClosed={wasAutoClosed}
               openedAt={session.openedAt}
               closedAt={session.closedAt}
               hasAttended={Boolean(attendanceRecord)}
@@ -293,7 +298,7 @@ export function SessionDetail({
                   Pengaturan Sesi
                 </Text>
                 <View style={styles.manageRow}>
-                  {session.status !== 'closed' ? (
+                  {effectiveStatus !== 'closed' ? (
                     <View style={styles.manageBtnWrap}>
                       <AppButton
                         label="Ubah Jadwal"
@@ -389,13 +394,13 @@ export function SessionDetail({
               <EmptyState
                 title="Belum ada pengajuan izin"
                 description={
-                  session.status === 'closed'
+                  effectiveStatus === 'closed'
                     ? 'Sesi sudah ditutup.'
                     : 'Ajukan izin bila berhalangan hadir.'
                 }
-                actionLabel={session.status === 'closed' ? undefined : 'Ajukan izin'}
+                actionLabel={effectiveStatus === 'closed' ? undefined : 'Ajukan izin'}
                 onAction={
-                  session.status === 'closed'
+                  effectiveStatus === 'closed'
                     ? undefined
                     : () => setIsLeaveModalVisible(true)
                 }
@@ -409,14 +414,14 @@ export function SessionDetail({
             <View style={styles.footerContent}>
               {isAsisten ? (
                 <View style={styles.actionStack}>
-                  {canManage && session.status === 'upcoming' ? (
+                  {canManage && effectiveStatus === 'upcoming' ? (
                     <AppButton
                       label="Buka sesi"
                       onPress={() => setPendingAction('open')}
                       loading={isSaving && pendingAction === 'open'}
                     />
                   ) : null}
-                  {canManage && session.status === 'open' ? (
+                  {canManage && effectiveStatus === 'open' ? (
                     <>
                       <AppButton
                         label={
@@ -442,7 +447,7 @@ export function SessionDetail({
                       />
                     </>
                   ) : null}
-                  {canManage && session.status === 'closed' ? (
+                  {canManage && effectiveStatus === 'closed' ? (
                     <AppButton
                       label="Lihat Rekap Kehadiran"
                       variant="secondary"
@@ -490,7 +495,7 @@ export function SessionDetail({
                   {!attendanceLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
-                  session.status === 'open' ? (
+                  effectiveStatus === 'open' ? (
                     <AppButton
                       label="Buka Halaman Presensi"
                       onPress={() =>
@@ -508,7 +513,7 @@ export function SessionDetail({
                   {!attendanceLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
-                  session.status === 'upcoming' ? (
+                  effectiveStatus === 'upcoming' ? (
                     <AppButton
                       label="Presensi belum tersedia"
                       onPress={() => undefined}
@@ -519,7 +524,7 @@ export function SessionDetail({
                   {!attendanceLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
-                  session.status === 'closed' ? (
+                  effectiveStatus === 'closed' ? (
                     <AppButton
                       label="Sesi telah ditutup"
                       onPress={() => undefined}
@@ -608,12 +613,14 @@ function InlineError({ message, onRetry }: { message: string; onRetry: () => voi
 function StatusGuidance({
   role,
   status,
+  autoClosed,
   openedAt,
   closedAt,
   hasAttended,
 }: {
   role: UserRole;
   status: SessionStatus;
+  autoClosed?: boolean;
   openedAt?: string;
   closedAt?: string;
   hasAttended: boolean;
@@ -636,6 +643,12 @@ function StatusGuidance({
   }
 
   if (status === 'closed') {
+    const closeSuffix = autoClosed
+      ? ' Ditutup otomatis karena tanggal jadwal telah lewat.'
+      : closedAt
+        ? ` Ditutup pukul ${closedAt}.`
+        : '';
+
     return (
       <View style={[styles.guidance, { backgroundColor: theme.surfaceSubtle }]}>
         <Text style={[styles.guidanceTitle, { color: theme.textPrimary }]}>
@@ -643,7 +656,7 @@ function StatusGuidance({
         </Text>
         <Text style={[styles.body, { color: theme.textSecondary }]}>
           {hasAttended ? 'Kehadiran Anda tetap tercatat.' : 'Presensi tidak lagi diterima.'}
-          {closedAt ? ` Ditutup pukul ${closedAt}.` : ''}
+          {closeSuffix}
         </Text>
       </View>
     );

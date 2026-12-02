@@ -2,7 +2,7 @@
 import type { Practicum, Session } from '@/types/attendance';
 import type { Laboratory } from '@/types/location';
 import { findLaboratoryForSession } from '@/services/laboratoryService';
-import { parseSessionDate } from './session-date';
+import { isSessionActiveNow, parseSessionDate } from './session-date';
 
 /**
  * FR-P1-04: perhitungan jadwal praktikum untuk satu laboratorium.
@@ -92,9 +92,10 @@ export function buildLabSchedule(params: {
     return a.session.startTime.localeCompare(b.session.startTime);
   });
 
+  const nowDate = new Date(now);
   const ongoing = entries.filter(
     (entry) =>
-      entry.session.status === 'open' ||
+      (entry.session.status === 'open' && isSessionActiveNow(entry.session, nowDate)) ||
       (entry.session.status !== 'closed' &&
         entry.startsAt <= now &&
         now <= entry.endsAt)

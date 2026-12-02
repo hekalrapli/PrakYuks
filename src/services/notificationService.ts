@@ -51,6 +51,7 @@ export interface NotificationTargetPayload {
     | 'session_created'
     | 'session_opened'
     | 'schedule_modified'
+    | 'leave_submitted'
     | 'leave_decision'
     | 'fine_created'
     | 'payment_success'

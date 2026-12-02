@@ -18,6 +18,7 @@ import { usePraktikanFines } from '@/hooks/use-praktikan-fines';
 import { useTheme } from '@/hooks/use-theme';
 import {
   organizeSchedule,
+  type ScheduleDateRange,
   type ScheduleRow,
   type ScheduleStatusFilter,
 } from '@/lib/schedule-organizer';
@@ -34,8 +35,20 @@ export default function PraktikanScheduleScreen() {
   const { summary: fineSummary } = usePraktikanFines(profile?.uid);
 
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>('active');
+  const [dateRange, setDateRange] = useState<ScheduleDateRange>('all');
   const [selectedPracticumId, setSelectedPracticumId] = useState<string | null>(null);
   const [selectedDateMs, setSelectedDateMs] = useState<number | null>(null);
+
+  const handleChangeStatus = (nextStatus: ScheduleStatusFilter) => {
+    setStatusFilter(nextStatus);
+    if (selectedDateMs === null) {
+      if ((nextStatus === 'all' || nextStatus === 'closed') && dateRange === 'all') {
+        setDateRange('month');
+      } else if (nextStatus === 'active' && dateRange === 'month') {
+        setDateRange('all');
+      }
+    }
+  };
 
   const practicumById = useMemo(
     () => new Map(practicums.map((practicum) => [practicum.id, practicum])),
@@ -64,8 +77,9 @@ export default function PraktikanScheduleScreen() {
         statusFilter,
         selectedPracticumId: activePracticumId,
         selectedDateMs,
+        dateRange,
       }),
-    [practicums, rows, statusFilter, activePracticumId, selectedDateMs]
+    [practicums, rows, statusFilter, activePracticumId, selectedDateMs, dateRange]
   );
 
   const selectedPracticum = activePracticumId
@@ -140,7 +154,7 @@ export default function PraktikanScheduleScreen() {
           }
           description={`Terdapat ${organized.statusCounts.closed} sesi yang sudah ditutup. Anda dapat melihatnya pada tab Selesai.`}
           actionLabel={`Lihat sesi selesai (${organized.statusCounts.closed})`}
-          onAction={() => setStatusFilter('closed')}
+          onAction={() => handleChangeStatus('closed')}
         />
       );
     }
@@ -155,7 +169,7 @@ export default function PraktikanScheduleScreen() {
           }
           description={`Jadwal sebelumnya sudah melewati waktu saat ini. Anda masih dapat melihat ${organized.statusCounts.all} sesi di tab Semua.`}
           actionLabel={`Lihat semua sesi (${organized.statusCounts.all})`}
-          onAction={() => setStatusFilter('all')}
+          onAction={() => handleChangeStatus('all')}
         />
       );
     }
@@ -170,7 +184,28 @@ export default function PraktikanScheduleScreen() {
           }
           description={`Terdapat ${organized.statusCounts.active} sesi aktif pada filter ini. Cek pada tab Aktif.`}
           actionLabel={`Lihat sesi aktif (${organized.statusCounts.active})`}
-          onAction={() => setStatusFilter('active')}
+          onAction={() => handleChangeStatus('active')}
+        />
+      );
+    }
+
+    if (
+      selectedDateMs === null &&
+      dateRange !== 'all' &&
+      organized.rangeCounts.all > 0
+    ) {
+      const rangeLabel =
+        dateRange === 'today'
+          ? 'hari ini'
+          : dateRange === 'week'
+            ? '7 hari'
+            : '30 hari';
+      return (
+        <EmptyState
+          title={`Tidak ada sesi dalam rentang ${rangeLabel}`}
+          description={`Terdapat ${organized.rangeCounts.all} sesi di luar rentang ${rangeLabel}.`}
+          actionLabel={`Tampilkan semua tanggal (${organized.rangeCounts.all})`}
+          onAction={() => setDateRange('all')}
         />
       );
     }
@@ -201,10 +236,13 @@ export default function PraktikanScheduleScreen() {
       {rows.length > 0 ? (
         <ScheduleFilterBar
           dateIndicators={organized.dateIndicators}
-          onChangeStatus={setStatusFilter}
+          dateRange={dateRange}
+          onChangeDateRange={setDateRange}
+          onChangeStatus={handleChangeStatus}
           onSelectDate={setSelectedDateMs}
           onSelectPracticum={setSelectedPracticumId}
           practicumOptions={organized.practicumOptions}
+          rangeCounts={organized.rangeCounts}
           selectedDateMs={selectedDateMs}
           selectedPracticumId={activePracticumId}
           statusCounts={organized.statusCounts}

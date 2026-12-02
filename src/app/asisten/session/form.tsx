@@ -31,7 +31,11 @@ import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useSessionDetail } from '@/hooks/use-session-detail';
 import { useTheme } from '@/hooks/use-theme';
 import type { ScheduleDateIndicator } from '@/lib/schedule-organizer';
-import { formatTimestampDisplay, parseSessionDate } from '@/lib/session-date';
+import {
+  formatTimestampDisplay,
+  getEffectiveSessionStatus,
+  parseSessionDate,
+} from '@/lib/session-date';
 import {
   createSession,
   updateSession,
@@ -211,7 +215,7 @@ export default function SessionFormScreen() {
     return <Redirect href="/asisten" />;
   }
 
-  if (isEditing && detail.session?.status === 'closed') {
+  if (isEditing && detail.session && getEffectiveSessionStatus(detail.session) === 'closed') {
     return (
       <DetailScreen title={screenTitle}>
         <View style={styles.fallback}>

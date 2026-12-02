@@ -1,3 +1,5 @@
+import { FieldValue } from 'firebase-admin/firestore';
+
 import { getAdminDb } from './firebaseAdmin';
 
 const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
@@ -265,6 +267,18 @@ export async function sendPaymentResultNotification(params: {
       ? `${praktikanName} telah melunasi denda ${practicumName} sebesar ${amountText}.`
       : `Pembayaran denda ${praktikanName} untuk ${practicumName} (${amountText}) gagal atau kedaluwarsa.`;
 
+    const praktikanData: Record<string, string> = {
+      type,
+      fineId: params.fineId,
+      orderId: params.orderId,
+    };
+    const aslabData: Record<string, string> = {
+      type,
+      fineId: params.fineId,
+      orderId: params.orderId,
+      roleTarget: 'aslab',
+    };
+
     const praktikanMessages: ExpoPushPayload[] = praktikanTokens.map((to) => ({
       to,
       title: praktikanTitle,
@@ -272,11 +286,7 @@ export async function sendPaymentResultNotification(params: {
       sound: 'default',
       channelId: 'default',
       priority: 'high',
-      data: {
-        type,
-        fineId: params.fineId,
-        orderId: params.orderId,
-      },
+      data: praktikanData,
     }));
 
     const aslabMessages: ExpoPushPayload[] = aslabTokens.map((to) => ({
@@ -286,15 +296,48 @@ export async function sendPaymentResultNotification(params: {
       sound: 'default',
       channelId: 'default',
       priority: 'high',
-      data: {
-        type,
-        fineId: params.fineId,
-        orderId: params.orderId,
-        roleTarget: 'aslab',
-      },
+      data: aslabData,
     }));
 
+    const db = getAdminDb();
+    const inboxWrites: Promise<unknown>[] = [];
+    if (params.praktikanId.trim()) {
+      inboxWrites.push(
+        db
+          .collection('users')
+          .doc(params.praktikanId.trim())
+          .collection('notifications')
+          .add({
+            type,
+            title: praktikanTitle,
+            body: praktikanBody,
+            data: praktikanData,
+            read: false,
+            createdAt: FieldValue.serverTimestamp(),
+          })
+      );
+    }
+    Array.from(new Set(aslabUids.map((uid) => uid.trim()).filter(Boolean))).forEach(
+      (aslabUid) => {
+        inboxWrites.push(
+          db
+            .collection('users')
+            .doc(aslabUid)
+            .collection('notifications')
+            .add({
+              type,
+              title: aslabTitle,
+              body: aslabBody,
+              data: aslabData,
+              read: false,
+              createdAt: FieldValue.serverTimestamp(),
+            })
+        );
+      }
+    );
+
     await Promise.allSettled([
+      ...inboxWrites,
       postExpoPushMessages(praktikanMessages, `praktikan:${params.orderId}`),
       postExpoPushMessages(aslabMessages, `aslab:${params.orderId}`),
     ]);

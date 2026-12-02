@@ -22,6 +22,7 @@ import {
   type RecapCategory,
   type RecapEntry,
 } from '@/lib/recap';
+import { getEffectiveSessionStatus } from '@/lib/session-date';
 import type { Practicum, Session } from '@/types/attendance';
 import type { Laboratory } from '@/types/location';
 
@@ -163,7 +164,7 @@ export function SessionRecapList({
       <View style={[styles.summaryCard, Shadow.soft, { backgroundColor: theme.surface }]}>
         <View style={styles.rowBetween}>
           <Text style={[styles.title, { color: theme.textPrimary }]}>{practicum.name}</Text>
-          <StatusBadge status={session.status} />
+          <StatusBadge status={getEffectiveSessionStatus(session)} />
         </View>
         <Text style={[styles.meta, { color: theme.textSecondary }]}>
           {session.date} · {session.startTime}–{session.endTime} · {practicum.className}

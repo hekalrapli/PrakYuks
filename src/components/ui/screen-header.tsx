@@ -55,7 +55,7 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.two,
     gap: Spacing.two,
   },
-  side: { width: 44, alignItems: 'flex-start' },
+  side: { minWidth: 92, alignItems: 'flex-start' },
   sideRight: { alignItems: 'flex-end' },
   title: {
     flex: 1,

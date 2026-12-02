@@ -15,6 +15,7 @@ import { DraggableDetailSheet } from '@/components/ui/draggable-sheet';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { getEffectiveSessionStatus } from '@/lib/session-date';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useSessionDetail } from '@/hooks/use-session-detail';
 import { useTheme } from '@/hooks/use-theme';
@@ -237,8 +238,9 @@ function AsistenQrDisplay({ practicum, session }: AsistenQrDisplayProps) {
     router.back();
   };
 
-  if (session.status !== 'open') {
-    const isUpcoming = session.status === 'upcoming';
+  const effectiveStatus = getEffectiveSessionStatus(session);
+  if (effectiveStatus !== 'open') {
+    const isUpcoming = effectiveStatus === 'upcoming';
     return (
       <DraggableDetailSheet>
         <View style={styles.fallback}>
@@ -278,7 +280,7 @@ function AsistenQrDisplay({ practicum, session }: AsistenQrDisplayProps) {
             <Text style={[styles.title, { color: theme.textPrimary }]}>
               {practicum.name}
             </Text>
-            <StatusBadge status={session.status} />
+            <StatusBadge status={getEffectiveSessionStatus(session)} />
           </View>
           <Text style={[styles.meta, { color: theme.textSecondary }]}>
             {practicum.className} · {session.room} · {session.startTime}–

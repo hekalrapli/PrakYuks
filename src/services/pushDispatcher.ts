@@ -2,6 +2,7 @@
 import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebase';
+import { persistInboxNotifications } from './inboxNotificationService';
 import { formatRupiah } from './labService';
 import {
   DEFAULT_NOTIFICATION_CHANNEL_ID,
@@ -16,6 +17,7 @@ export type PushEventType =
   | 'session_created'
   | 'session_opened'
   | 'schedule_modified'
+  | 'leave_submitted'
   | 'leave_decision'
   | 'fine_created'
   | 'payment_success'
@@ -136,6 +138,21 @@ async function postExpoPushChunk(messages: ExpoPushMessage[]): Promise<{
       console.warn(
         `[PushDispatcher] Expo Push API merespons HTTP ${response.status}.`
       );
+      // Bila batch >1 pesan gagal (mis. PUSH_TOO_MANY_EXPERIENCE_IDS lintas build),
+      // kirim ulang satu per satu agar token usang tidak memblokir token yang valid.
+      if (messages.length > 1) {
+        const singles = await Promise.all(
+          messages.map((single) => postExpoPushChunk([single]))
+        );
+        return singles.reduce(
+          (acc, cur) => ({
+            sent: acc.sent + cur.sent,
+            failed: acc.failed + cur.failed,
+            invalidTickets: acc.invalidTickets + cur.invalidTickets,
+          }),
+          { sent: 0, failed: 0, invalidTickets: 0 }
+        );
+      }
       return { sent: 0, failed: messages.length, invalidTickets: 0 };
     }
 
@@ -212,6 +229,16 @@ export async function dispatchExpoPushNotifications(params: {
   };
 
   try {
+    // Simpan juga ke kotak masuk in-app agar riwayat notifikasi selalu tercatat
+    // meski penerima belum/tidak punya push token aktif.
+    void persistInboxNotifications({
+      recipientUids: params.recipientUids,
+      type: params.data.type ?? 'general',
+      title: params.title,
+      body: params.body,
+      data: params.data,
+    }).catch(() => undefined);
+
     const { tokens, skippedNoToken } = await resolveRecipientTokens(
       params.recipientUids
     );
@@ -500,12 +527,63 @@ export async function notifyScheduleModified(
 }
 
 /**
+ * Event Pengajuan Izin Baru (`leave_submitted`).
+ * Penerima: asisten pengampu (`assistantId`) dari `practicums/{practicumId}`.
+ */
+export async function notifyLeaveSubmitted(params: {
+  practicumId: string;
+  sessionId: string;
+  praktikanName: string;
+  praktikanNim?: string;
+}): Promise<void> {
+  try {
+    const { practicumId, sessionId, praktikanName, praktikanNim } = params;
+    const practicumSnap = await getDoc(doc(db, 'practicums', practicumId));
+    if (!practicumSnap.exists()) {
+      return;
+    }
+
+    const practicumData = practicumSnap.data();
+    const assistantId =
+      typeof practicumData.assistantId === 'string'
+        ? practicumData.assistantId.trim()
+        : '';
+    if (!assistantId) {
+      return;
+    }
+
+    const practicumName =
+      typeof practicumData.name === 'string' && practicumData.name.trim()
+        ? practicumData.name.trim()
+        : 'Praktikum';
+    const cleanName = praktikanName.trim() || 'Praktikan';
+    const cleanNim = praktikanNim?.trim();
+    const studentLabel = cleanNim ? `${cleanName} (${cleanNim})` : cleanName;
+
+    await dispatchExpoPushNotifications({
+      recipientUids: [assistantId],
+      title: 'Pengajuan Izin Baru',
+      body: `${studentLabel} mengajukan izin untuk praktikum ${practicumName}. Ketuk notifikasi untuk meninjau.`,
+      data: {
+        type: 'leave_submitted',
+        practicumId,
+        sessionId,
+      },
+    });
+  } catch (error) {
+    console.warn(
+      '[PushDispatcher] Gagal memproses notifikasi leave_submitted:',
+      error instanceof Error ? error.message : error
+    );
+  }
+}
+
+/**
  * FR-P2-02 & FR-P2-05 Event 3: Status Pengajuan Izin (`leave_decision`).
  * Penerima: praktikan pengaju izin (`praktikanId`).
- * Memuat keputusan (`Disetujui`/`Ditolak`) serta catatan asisten bila ada.
+ * Catatan asisten sengaja tidak ditampilkan di teks notifikasi; praktikan
+ * dapat mengetuk notifikasi untuk langsung membuka tab Izin dan membaca catatannya.
  */
-const MAX_NOTIFICATION_NOTE_LENGTH = 120;
-
 export async function notifyLeaveDecision(params: {
   practicumId: string;
   sessionId: string;
@@ -514,7 +592,7 @@ export async function notifyLeaveDecision(params: {
   reviewNote?: string;
 }): Promise<void> {
   try {
-    const { practicumId, sessionId, praktikanId, decision, reviewNote } = params;
+    const { practicumId, sessionId, praktikanId, decision } = params;
     const practicumSnap = await getDoc(doc(db, 'practicums', practicumId));
     const practicumData = practicumSnap.exists() ? practicumSnap.data() : null;
     const practicumName =
@@ -523,14 +601,7 @@ export async function notifyLeaveDecision(params: {
         : 'Praktikum';
 
     const statusLabel = decision === 'approved' ? 'Disetujui' : 'Ditolak';
-    const trimmedNote = reviewNote?.trim() ?? '';
-    const noteSnippet =
-      trimmedNote.length > MAX_NOTIFICATION_NOTE_LENGTH
-        ? `${trimmedNote.slice(0, MAX_NOTIFICATION_NOTE_LENGTH - 1)}…`
-        : trimmedNote;
-    const body = noteSnippet
-      ? `Pengajuan izin Anda untuk praktikum ${practicumName} telah ${statusLabel} oleh asisten. Catatan: "${noteSnippet}"`
-      : `Pengajuan izin Anda untuk praktikum ${practicumName} telah ${statusLabel} oleh asisten.`;
+    const body = `Pengajuan izin Anda untuk praktikum ${practicumName} telah ${statusLabel} oleh asisten. Ketuk untuk melihat detail dan catatan.`;
 
     await dispatchExpoPushNotifications({
       recipientUids: [praktikanId],

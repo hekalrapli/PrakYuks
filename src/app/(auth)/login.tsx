@@ -15,6 +15,8 @@ import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
 import { BrandLogo } from '@/components/ui/brand-logo';
 import { AmbientTopGlow } from '@/components/ui/orange-gradient';
+import { ScreenHeader } from '@/components/ui/screen-header';
+import { ThemeToggle } from '@/components/ui/theme-toggle';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useAuth } from '@/store/auth-context';
@@ -67,7 +69,8 @@ export default function LoginScreen() {
     <SafeAreaView
       edges={['bottom']}
       style={[styles.container, { backgroundColor: theme.background }]}>
-      <AmbientTopGlow height={260} />
+      <AmbientTopGlow height={340} />
+      <ScreenHeader right={<ThemeToggle />} title="Masuk" transparent />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}>

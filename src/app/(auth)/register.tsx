@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -14,7 +15,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppButton } from '@/components/ui/app-button';
 import { AppTextField } from '@/components/ui/app-text-field';
 import { AmbientTopGlow } from '@/components/ui/orange-gradient';
+import { ScreenHeader } from '@/components/ui/screen-header';
 import { RoleCard } from '@/components/ui/selection-cards';
+import { ThemeToggle } from '@/components/ui/theme-toggle';
 import { useToast } from '@/components/ui/toast-provider';
 import { Spacing, Radius } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
@@ -188,7 +191,37 @@ export default function RegisterScreen() {
     <SafeAreaView
       edges={['bottom']}
       style={[styles.container, { backgroundColor: theme.background }]}>
-      <AmbientTopGlow height={260} />
+      <AmbientTopGlow height={340} />
+      <ScreenHeader
+        left={
+          <Pressable
+            accessibilityLabel="Kembali ke halaman masuk"
+            accessibilityRole="button"
+            hitSlop={6}
+            onPress={() => router.back()}
+            style={({ pressed }) => [
+              styles.backBtn,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                opacity: pressed ? 0.72 : 1,
+              },
+            ]}>
+            <SymbolView
+              name={{
+                ios: 'chevron.left',
+                android: 'arrow_back',
+                web: 'arrow_back',
+              }}
+              size={18}
+              tintColor={theme.textPrimary}
+            />
+          </Pressable>
+        }
+        right={<ThemeToggle />}
+        title="Daftar Akun"
+        transparent
+      />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.flex}>
@@ -364,6 +397,14 @@ export default function RegisterScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1 },
   flex: { flex: 1 },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.full,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   content: {
     padding: Spacing.three,
     paddingBottom: Spacing.five,
