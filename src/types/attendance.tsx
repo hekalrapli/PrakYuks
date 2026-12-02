@@ -114,6 +114,7 @@ export interface Practicum {
 export interface Session {
   id: string;
   practicumId: string;
+  practicumName?: string;
   date: string;
   startTime: string;
   endTime: string;
@@ -124,6 +125,18 @@ export interface Session {
   labId?: string;
   openedAt?: string;
   closedAt?: string;
+}
+
+export interface SessionConflict {
+  sessionId: string;
+  practicumId: string;
+  practicumName: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  room: string;
+  labId?: string;
+  status: SessionStatus;
 }
 
 export interface Laboratory {
