@@ -23,10 +23,9 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 
-import { parseSessionTimeMinutes } from '../lib/session-date';
+import { isSessionOverdue, parseSessionTimeMinutes } from '../lib/session-date';
 import type { Practicum, Session, SessionConflict, SessionStatus } from '../types/attendance';
 import type { UserProfile } from '../types/auth';
-import { isSessionOverdue } from '../lib/session-date';
 import { getHumanReadableErrorMessage } from './errorHandler';
 import { auth, db } from './firebase';
 import {
