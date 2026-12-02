@@ -7,12 +7,18 @@ import {
   addNotificationResponseReceivedListener,
   addPushTokenListener,
   AndroidImportance,
+  clearLastNotificationResponse,
+  dismissAllNotificationsAsync,
+  dismissNotificationAsync,
   getExpoPushTokenAsync,
-  getLastNotificationResponseAsync,
+  getLastNotificationResponse,
   getPermissionsAsync,
+  getPresentedNotificationsAsync,
   requestPermissionsAsync,
+  setBadgeCountAsync,
   setNotificationChannelAsync,
   setNotificationHandler,
+  type Notification,
 } from 'expo-notifications';
 import {
   arrayRemove,
@@ -41,6 +47,8 @@ let isUnregistering = false;
 let lastNativeTokenEvent: string | null = null;
 let pendingRegistrationPromise: Promise<PushRegistrationResult> | null = null;
 let activeRefreshSubscription: { remove: () => void } | null = null;
+let pendingDismissAllPromise: Promise<void> | null = null;
+let lastSyncedBadgeCount: number | null = null;
 
 export interface NotificationTargetPayload {
   sessionId?: string;
@@ -64,6 +72,20 @@ export interface ForegroundNotificationPayload {
   title: string;
   body: string;
   data: NotificationTargetPayload;
+}
+
+export interface TappedNotificationPayload {
+  id: string;
+  title: string;
+  body: string;
+  data: NotificationTargetPayload;
+}
+
+export interface DismissNotificationMatchCriteria {
+  identifier?: string;
+  title?: string;
+  body?: string;
+  data?: NotificationTargetPayload;
 }
 
 export interface PushRegistrationResult {
@@ -98,7 +120,7 @@ export function configureForegroundNotificationHandler(): void {
     setNotificationHandler({
       handleNotification: async () => ({
         shouldShowBanner: true,
-        shouldShowList: true,
+        shouldShowList: false,
         shouldPlaySound: true,
         shouldSetBadge: false,
       }),
@@ -450,6 +472,7 @@ export async function unregisterUserPushToken(uid?: string): Promise<void> {
   }
 
   await AsyncStorage.removeItem(STORED_PUSH_TOKEN_KEY).catch(() => undefined);
+  await dismissAllPresentedNotifications();
 
   if (!targetUid || !tokenToRemove) {
     isUnregistering = false;
@@ -505,6 +528,308 @@ function parseTargetPayload(raw: unknown): NotificationTargetPayload {
   };
 }
 
+function normalizeNotificationText(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function isBodyTextMatch(presented: string, target: string): boolean {
+  if (!presented || !target) {
+    return false;
+  }
+  if (presented === target) {
+    return true;
+  }
+  // Android / Samsung One UI dapat memotong pratinjau teks panjang dengan elipsis.
+  const cleanPresented = presented.replace(/(\.\.\.|…)+$/g, '').trim();
+  const cleanTarget = target.replace(/(\.\.\.|…)+$/g, '').trim();
+  if (cleanPresented.length >= 20 && cleanTarget.startsWith(cleanPresented)) {
+    return true;
+  }
+  if (cleanTarget.length >= 20 && cleanPresented.startsWith(cleanTarget)) {
+    return true;
+  }
+  return false;
+}
+
+function hasStructuredTargetData(data: NotificationTargetPayload): boolean {
+  return Boolean(
+    data.type || data.sessionId || data.practicumId || data.fineId || data.orderId
+  );
+}
+
+/**
+ * Membandingkan payload target terstruktur antara notifikasi OS dan dokumen kotak masuk.
+ */
+export function isNotificationTargetMatch(
+  a: NotificationTargetPayload,
+  b: NotificationTargetPayload
+): boolean {
+  if (!hasStructuredTargetData(a) || !hasStructuredTargetData(b)) {
+    return false;
+  }
+  if (a.orderId && b.orderId) {
+    return a.orderId === b.orderId && (!a.type || !b.type || a.type === b.type);
+  }
+  if (a.fineId && b.fineId) {
+    return a.fineId === b.fineId && (!a.type || !b.type || a.type === b.type);
+  }
+  if (a.sessionId && b.sessionId) {
+    if (a.sessionId !== b.sessionId) {
+      return false;
+    }
+    if (a.practicumId && b.practicumId && a.practicumId !== b.practicumId) {
+      return false;
+    }
+    if (a.type && b.type && a.type !== b.type) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+interface PresentedNotificationRecord {
+  identifier: string;
+  title: string;
+  body: string;
+  bigText: string;
+  data: NotificationTargetPayload;
+  isSystemSummary: boolean;
+}
+
+function extractPresentedRecord(
+  notification: Notification
+): PresentedNotificationRecord {
+  const identifier = notification.request.identifier ?? '';
+  const content = notification.request.content;
+  const rawData =
+    content.data && typeof content.data === 'object'
+      ? (content.data as Record<string, unknown>)
+      : {};
+
+  const title = normalizeNotificationText(
+    content.title ?? rawData['android.title']
+  );
+  const body = normalizeNotificationText(
+    content.body ?? rawData['android.text']
+  );
+  const bigText = normalizeNotificationText(
+    rawData['android.bigText'] ?? rawData['android.text'] ?? content.body
+  );
+  const data = parseTargetPayload(content.data);
+
+  const lowerId = identifier.toLowerCase();
+  const isSystemSummary =
+    lowerId.includes('ranker_group') ||
+    lowerId.includes('expo-group-summary') ||
+    lowerId.includes('id=2147483647') ||
+    (!title && !body && !bigText && !hasStructuredTargetData(data));
+
+  return {
+    identifier,
+    title,
+    body,
+    bigText,
+    data,
+    isSystemSummary,
+  };
+}
+
+function matchesDismissCriteria(
+  record: PresentedNotificationRecord,
+  criteria: DismissNotificationMatchCriteria
+): boolean {
+  if (criteria.identifier && record.identifier === criteria.identifier) {
+    return true;
+  }
+  if (criteria.data && isNotificationTargetMatch(record.data, criteria.data)) {
+    return true;
+  }
+  const targetTitle = normalizeNotificationText(criteria.title);
+  const targetBody = normalizeNotificationText(criteria.body);
+  if (targetTitle && record.title === targetTitle) {
+    if (!targetBody) {
+      return true;
+    }
+    if (
+      isBodyTextMatch(record.body, targetBody) ||
+      isBodyTextMatch(record.bigText, targetBody)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Menyelaraskan angka lencana (badge) ikon aplikasi pada launcher yang mendukungnya.
+ */
+export async function syncAppBadgeCount(unreadCount: number): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
+
+  const normalized = Math.max(0, Math.trunc(Number.isFinite(unreadCount) ? unreadCount : 0));
+  if (lastSyncedBadgeCount === normalized) {
+    return;
+  }
+  lastSyncedBadgeCount = normalized;
+
+  try {
+    await setBadgeCountAsync(normalized);
+  } catch {
+    // Beberapa launcher Android tidak mendukung badge angka; abaikan dengan aman.
+  }
+}
+
+/**
+ * Menghapus seluruh notifikasi aplikasi dari bilah notifikasi OS (termasuk ringkasan grup
+ * otomatis `ranker_group` pada Android 11 / Samsung One UI) dan mereset badge ke 0.
+ */
+export async function dismissAllPresentedNotifications(): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
+
+  if (pendingDismissAllPromise) {
+    await pendingDismissAllPromise;
+    return;
+  }
+
+  const task = (async () => {
+    try {
+      await dismissAllNotificationsAsync();
+    } catch {
+      // Abaikan kegagalan native agar tidak mengganggu alur aplikasi.
+    }
+    lastSyncedBadgeCount = null;
+    await syncAppBadgeCount(0);
+  })();
+
+  pendingDismissAllPromise = task;
+  try {
+    await task;
+  } finally {
+    if (pendingDismissAllPromise === task) {
+      pendingDismissAllPromise = null;
+    }
+  }
+}
+
+/**
+ * Menghapus notifikasi OS yang cocok dengan item yang baru dibaca/diketuk.
+ * - Mendukung notifikasi foreground (payload terstruktur) maupun notifikasi FCM background
+ *   di Android 11 (`foreign_notifications` yang hanya menyimpan judul & isi di extras).
+ * - Bila tidak ada lagi notifikasi belum dibaca (`remainingUnreadCount === 0`) atau seluruh
+ *   notifikasi nyata di tray sudah terhapus, memanggil `dismissAllNotificationsAsync()`
+ *   agar grup ringkasan bawaan Android/Samsung (`ranker_group`) ikut bersih sepenuhnya.
+ */
+export async function dismissPresentedNotificationsMatching(
+  criteria: DismissNotificationMatchCriteria,
+  options?: { remainingUnreadCount?: number }
+): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
+
+  if (
+    options?.remainingUnreadCount !== undefined &&
+    options.remainingUnreadCount <= 0
+  ) {
+    await dismissAllPresentedNotifications();
+    return;
+  }
+
+  try {
+    if (criteria.identifier) {
+      await dismissNotificationAsync(criteria.identifier).catch(() => undefined);
+    }
+
+    const presented = await getPresentedNotificationsAsync().catch(
+      () => [] as Notification[]
+    );
+    const records = presented.map(extractPresentedRecord);
+    const realRecords = records.filter((item) => !item.isSystemSummary);
+
+    const matchedIds = Array.from(
+      new Set(
+        realRecords
+          .filter((item) => matchesDismissCriteria(item, criteria))
+          .map((item) => item.identifier)
+          .filter(Boolean)
+      )
+    );
+
+    if (matchedIds.length > 0) {
+      await Promise.allSettled(
+        matchedIds.map((id) => dismissNotificationAsync(id))
+      );
+    }
+
+    const matchedSet = new Set(matchedIds);
+    const remainingRealCount = realRecords.filter(
+      (item) => !matchedSet.has(item.identifier)
+    ).length;
+
+    // Pada Android 11 / Samsung One UI, menghapus anak terakhir dalam grup kadang
+    // menyisakan ringkasan grup sistem (`ranker_group`); `cancelAll` membersihkan tuntas.
+    if (records.length > 0 && remainingRealCount === 0) {
+      await dismissAllNotificationsAsync().catch(() => undefined);
+    }
+
+    if (options?.remainingUnreadCount !== undefined) {
+      await syncAppBadgeCount(options.remainingUnreadCount);
+    } else if (records.length > 0 && remainingRealCount === 0) {
+      await syncAppBadgeCount(0);
+    }
+  } catch {
+    // Abaikan error platform agar interaksi pengguna tetap lancar.
+  }
+}
+
+function buildTappedPayload(notification: Notification): TappedNotificationPayload {
+  const content = notification.request.content;
+  const rawData =
+    content.data && typeof content.data === 'object'
+      ? (content.data as Record<string, unknown>)
+      : {};
+  const data = parseTargetPayload(content.data);
+  const title =
+    typeof content.title === 'string' && content.title.trim()
+      ? content.title.trim()
+      : typeof rawData['android.title'] === 'string'
+        ? rawData['android.title'].trim()
+        : '';
+  const body =
+    typeof content.body === 'string' && content.body.trim()
+      ? content.body.trim()
+      : typeof rawData['android.bigText'] === 'string'
+        ? rawData['android.bigText'].trim()
+        : typeof rawData['android.text'] === 'string'
+          ? rawData['android.text'].trim()
+          : '';
+  const rawId = notification.request.identifier?.trim();
+  const fallbackId = `${data.type ?? 'notif'}:${data.orderId ?? data.fineId ?? data.sessionId ?? title}:${notification.date ?? 0}`;
+
+  return {
+    id: rawId || fallbackId,
+    title,
+    body,
+    data,
+  };
+}
+
+function clearHandledLastNotificationResponse(): void {
+  try {
+    clearLastNotificationResponse();
+  } catch {
+    // Abaikan bila tidak didukung di lingkungan saat ini.
+  }
+}
+
 /**
  * Listener notifikasi saat aplikasi sedang di foreground (untuk menampilkan in-app toast/banner).
  */
@@ -540,9 +865,11 @@ export function subscribeForegroundNotifications(
 
 /**
  * Listener saat pengguna mengetuk notifikasi (baik dari background maupun cold start).
+ * Otomatis menghapus notifikasi yang diketuk dari bilah notifikasi OS dan membersihkan
+ * respons terakhir agar tidak diputar ulang saat layar dimuat ulang.
  */
 export function subscribeNotificationResponses(
-  onTap: (target: NotificationTargetPayload, responseId: string) => void
+  onTap: (payload: TappedNotificationPayload) => void
 ): () => void {
   if (Platform.OS === 'web') {
     return () => {};
@@ -550,24 +877,37 @@ export function subscribeNotificationResponses(
 
   let active = true;
 
-  getLastNotificationResponseAsync()
-    .then((lastResponse) => {
-      if (!active || !lastResponse) return;
-      const target = parseTargetPayload(
-        lastResponse.notification.request.content.data
-      );
-      onTap(target, lastResponse.notification.request.identifier);
-    })
-    .catch(() => undefined);
+  const handleResponse = (
+    notification: Notification,
+    shouldClearLastResponse: boolean
+  ) => {
+    if (!active) return;
+    const payload = buildTappedPayload(notification);
+    void dismissPresentedNotificationsMatching({
+      identifier: notification.request.identifier,
+      title: payload.title,
+      body: payload.body,
+      data: payload.data,
+    });
+    if (shouldClearLastResponse) {
+      clearHandledLastNotificationResponse();
+    }
+    onTap(payload);
+  };
+
+  try {
+    const lastResponse = getLastNotificationResponse();
+    if (lastResponse) {
+      handleResponse(lastResponse.notification, true);
+    }
+  } catch {
+    // Abaikan bila getLastNotificationResponse tidak tersedia di runtime saat ini.
+  }
 
   try {
     const subscription = addNotificationResponseReceivedListener(
       (response) => {
-        if (!active) return;
-        const target = parseTargetPayload(
-          response.notification.request.content.data
-        );
-        onTap(target, response.notification.request.identifier);
+        handleResponse(response.notification, true);
       }
     );
 

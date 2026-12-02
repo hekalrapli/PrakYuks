@@ -26,7 +26,13 @@ import {
   openSession,
 } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
-import type { Practicum, Session, SessionStatus, UserRole } from '@/types/attendance';
+import type {
+  LeaveStatus,
+  Practicum,
+  Session,
+  SessionStatus,
+  UserRole,
+} from '@/types/attendance';
 import { AttendanceSuccessPanel } from './attendance-success-panel';
 
 interface SessionDetailProps {
@@ -285,6 +291,7 @@ export function SessionDetail({
               openedAt={session.openedAt}
               closedAt={session.closedAt}
               hasAttended={Boolean(attendanceRecord)}
+              leaveStatus={myLeaveRequest?.status}
             />
 
             {canManage ? (
@@ -390,6 +397,11 @@ export function SessionDetail({
                   }
                 }}
               />
+            ) : attendanceRecord ? (
+              <EmptyState
+                title="Kehadiran sudah tercatat"
+                description="Anda sudah tercatat hadir pada sesi ini sehingga tidak perlu mengajukan izin."
+              />
             ) : (
               <EmptyState
                 title="Belum ada pengajuan izin"
@@ -465,7 +477,7 @@ export function SessionDetail({
                 </View>
               ) : (
                 <>
-                  {attendanceLoading ? (
+                  {attendanceLoading || leaveLoading ? (
                     <AppButton
                       label="Memuat status presensi…"
                       onPress={() => undefined}
@@ -473,7 +485,7 @@ export function SessionDetail({
                     />
                   ) : null}
 
-                  {!attendanceLoading && attendanceRecord ? (
+                  {!attendanceLoading && !leaveLoading && attendanceRecord ? (
                     <AttendanceSuccessPanel
                       lateMinutes={attendanceRecord.lateMinutes}
                       method={attendanceRecord.verificationMethod}
@@ -482,6 +494,7 @@ export function SessionDetail({
                   ) : null}
 
                   {!attendanceLoading &&
+                  !leaveLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status === 'approved' ? (
                     <AppButton
@@ -493,8 +506,21 @@ export function SessionDetail({
                   ) : null}
 
                   {!attendanceLoading &&
+                  !leaveLoading &&
+                  !attendanceRecord &&
+                  myLeaveRequest?.status === 'pending' ? (
+                    <AppButton
+                      label="Menunggu keputusan izin · Lihat"
+                      onPress={() => setActiveTab('izin')}
+                      variant="secondary"
+                    />
+                  ) : null}
+
+                  {!attendanceLoading &&
+                  !leaveLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
+                  myLeaveRequest?.status !== 'pending' &&
                   effectiveStatus === 'open' ? (
                     <AppButton
                       label="Buka Halaman Presensi"
@@ -511,8 +537,10 @@ export function SessionDetail({
                   ) : null}
 
                   {!attendanceLoading &&
+                  !leaveLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
+                  myLeaveRequest?.status !== 'pending' &&
                   effectiveStatus === 'upcoming' ? (
                     <AppButton
                       label="Presensi belum tersedia"
@@ -522,8 +550,10 @@ export function SessionDetail({
                   ) : null}
 
                   {!attendanceLoading &&
+                  !leaveLoading &&
                   !attendanceRecord &&
                   myLeaveRequest?.status !== 'approved' &&
+                  myLeaveRequest?.status !== 'pending' &&
                   effectiveStatus === 'closed' ? (
                     <AppButton
                       label="Sesi telah ditutup"
@@ -617,6 +647,7 @@ function StatusGuidance({
   openedAt,
   closedAt,
   hasAttended,
+  leaveStatus,
 }: {
   role: UserRole;
   status: SessionStatus;
@@ -624,8 +655,22 @@ function StatusGuidance({
   openedAt?: string;
   closedAt?: string;
   hasAttended: boolean;
+  leaveStatus?: LeaveStatus;
 }) {
   const theme = useTheme();
+
+  if (role === 'praktikan' && !hasAttended && leaveStatus === 'pending' && status !== 'closed') {
+    return (
+      <View style={[styles.guidance, { backgroundColor: theme.warningSoft }]}>
+        <Text style={[styles.guidanceTitle, { color: theme.warning }]}>
+          Pengajuan izin sedang menunggu
+        </Text>
+        <Text style={[styles.body, { color: theme.textSecondary }]}>
+          Presensi dinonaktifkan sementara hingga asisten memutuskan izin Anda. Bila Anda jadi hadir, batalkan pengajuan izin di tab Izin terlebih dahulu.
+        </Text>
+      </View>
+    );
+  }
 
   if (status === 'open') {
     return (

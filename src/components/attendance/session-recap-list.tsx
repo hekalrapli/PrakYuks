@@ -76,7 +76,9 @@ function getEntryDetailText(item: RecapEntry): string {
     case 'leave':
       return 'Izin disetujui';
     case 'absent':
-      return 'Belum mencatat kehadiran';
+      return item.hasPendingLeave
+        ? 'Pengajuan izin menunggu keputusan'
+        : 'Belum mencatat kehadiran';
   }
 }
 
@@ -285,7 +287,10 @@ export function SessionRecapList({
                 ? theme.success
                 : theme.textSecondary;
           const showManualButton =
-            canManualAttend && Boolean(onManualAttend) && item.category === 'absent';
+            canManualAttend &&
+            Boolean(onManualAttend) &&
+            item.category === 'absent' &&
+            !item.hasPendingLeave;
 
           return (
             <View style={[styles.itemCard, Shadow.soft, { backgroundColor: theme.surface }]}>

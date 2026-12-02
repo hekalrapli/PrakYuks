@@ -336,11 +336,15 @@ export async function recordAttendance(params: {
   } = params;
 
   try {
-    // 1. Cek apakah ada izin yang sudah disetujui (approved) pada sesi ini
+    // 1. Cek apakah ada izin yang masih menunggu (pending) atau sudah disetujui (approved)
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const leaveSnap = await getDoc(leaveDocRef);
-    if (leaveSnap.exists() && leaveSnap.data()?.status === 'approved') {
+    const leaveStatus = leaveSnap.exists() ? leaveSnap.data()?.status : undefined;
+    if (leaveStatus === 'approved') {
       throw new Error('Anda tidak dapat melakukan presensi karena pengajuan izin Anda untuk sesi ini telah disetujui.');
+    }
+    if (leaveStatus === 'pending') {
+      throw new Error('Anda tidak dapat melakukan presensi selama pengajuan izin menunggu keputusan asisten. Tunggu keputusan asisten atau batalkan izin terlebih dahulu.');
     }
 
     // 2. Cek apakah dokumen presensi sudah ada
@@ -486,9 +490,15 @@ export async function recordManualAttendanceByAsprak(params: {
       praktikanId
     );
     const leaveSnap = await getDoc(leaveDocRef);
-    if (leaveSnap.exists() && leaveSnap.data()?.status === 'approved') {
+    const leaveStatus = leaveSnap.exists() ? leaveSnap.data()?.status : undefined;
+    if (leaveStatus === 'approved') {
       throw new Error(
         'Praktikan ini sudah memiliki izin yang disetujui untuk sesi ini.'
+      );
+    }
+    if (leaveStatus === 'pending') {
+      throw new Error(
+        'Praktikan ini memiliki pengajuan izin yang masih menunggu keputusan. Tinjau dan putuskan izin tersebut terlebih dahulu.'
       );
     }
 

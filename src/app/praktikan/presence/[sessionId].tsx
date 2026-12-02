@@ -30,6 +30,7 @@ import { useDevicePosition } from '@/hooks/use-device-position';
 import { useLaboratories } from '@/hooks/use-laboratories';
 import { useSessionAttendance } from '@/hooks/use-session-attendance';
 import { useSessionDetail } from '@/hooks/use-session-detail';
+import { useSessionLeave } from '@/hooks/use-session-leave';
 import { useTheme } from '@/hooks/use-theme';
 import { formatDistanceMeters } from '@/lib/format-distance';
 import { getEffectiveSessionStatus } from '@/lib/session-date';
@@ -94,6 +95,17 @@ export default function PraktikanPresenceScreen() {
     role: 'praktikan',
     userId: profile?.uid,
   });
+
+  const { myLeaveRequest, loading: leaveLoading } = useSessionLeave({
+    practicumId: practicumId ?? '',
+    sessionId: sessionId ?? '',
+    currentUserId: profile?.uid,
+    isAsisten: false,
+  });
+
+  const hasApprovedLeave = myLeaveRequest?.status === 'approved';
+  const hasPendingLeave = myLeaveRequest?.status === 'pending';
+  const leaveBlocked = hasApprovedLeave || hasPendingLeave;
 
   const [submitting, setSubmitting] = useState(false);
   const [method, setMethod] = useState<'geofence' | 'qr'>('geofence');
@@ -191,6 +203,19 @@ export default function PraktikanPresenceScreen() {
       return;
     }
 
+    if (hasApprovedLeave) {
+      showToast('Pengajuan izin Anda sudah disetujui sehingga tidak perlu presensi.', 'error');
+      return;
+    }
+
+    if (hasPendingLeave) {
+      showToast(
+        'Presensi tidak tersedia selama pengajuan izin menunggu keputusan asisten.',
+        'error'
+      );
+      return;
+    }
+
     if (laboratory.radiusMeter <= 0) {
       showToast('Radius laboratorium belum diatur oleh asisten.', 'error');
       return;
@@ -254,11 +279,17 @@ export default function PraktikanPresenceScreen() {
   };
 
   const buttonState = (): { label: string; disabled: boolean; loading: boolean } => {
-    if (attendanceLoading) {
+    if (attendanceLoading || leaveLoading) {
       return { label: 'Memuat status presensi…', disabled: true, loading: false };
     }
     if (myRecord) {
       return { label: 'Kehadiran sudah dicatat', disabled: true, loading: false };
+    }
+    if (hasApprovedLeave) {
+      return { label: 'Izin Anda sudah diterima', disabled: true, loading: false };
+    }
+    if (hasPendingLeave) {
+      return { label: 'Menunggu keputusan izin', disabled: true, loading: false };
     }
     if (effectiveStatus === 'upcoming') {
       return { label: 'Sesi belum dibuka', disabled: true, loading: false };
@@ -315,7 +346,36 @@ export default function PraktikanPresenceScreen() {
             </Text>
           </View>
 
-          {!myRecord ? (
+          {!myRecord && hasPendingLeave ? (
+            <View
+              accessibilityRole="alert"
+              style={[styles.warning, { backgroundColor: theme.warningSoft }]}>
+              <Text style={[styles.warningTitle, { color: theme.warning }]}>
+                Menunggu keputusan izin
+              </Text>
+              <Text style={[styles.body, { color: theme.textSecondary }]}>
+                Anda tidak dapat melakukan presensi selama pengajuan izin menunggu
+                keputusan asisten. Tunggu keputusan atau batalkan pengajuan izin di
+                tab Izin terlebih dahulu bila Anda hadir.
+              </Text>
+            </View>
+          ) : null}
+
+          {!myRecord && hasApprovedLeave ? (
+            <View
+              accessibilityRole="alert"
+              style={[styles.warning, { backgroundColor: theme.successSoft }]}>
+              <Text style={[styles.warningTitle, { color: theme.success }]}>
+                Izin Anda sudah diterima
+              </Text>
+              <Text style={[styles.body, { color: theme.textSecondary }]}>
+                Anda tidak perlu melakukan presensi karena pengajuan izin pada sesi
+                ini telah disetujui asisten.
+              </Text>
+            </View>
+          ) : null}
+
+          {!myRecord && !leaveBlocked ? (
             <SegmentedControl<'geofence' | 'qr'>
               onChange={setMethod}
               options={methodOptions}
@@ -446,6 +506,28 @@ export default function PraktikanPresenceScreen() {
                 lateMinutes={myRecord.lateMinutes}
                 method={myRecord.verificationMethod}
                 recordedAt={formatTimestampToTime(myRecord.recordedAt)}
+              />
+            ) : hasPendingLeave ? (
+              <AppButton
+                label="Lihat status izin (Menunggu)"
+                onPress={() =>
+                  router.replace({
+                    pathname: '/praktikan/session/[sessionId]',
+                    params: {
+                      sessionId: session.id,
+                      practicumId: practicum.id,
+                      tab: 'izin',
+                    },
+                  })
+                }
+                variant="secondary"
+              />
+            ) : hasApprovedLeave ? (
+              <AppButton
+                disabled
+                label="Izin Anda sudah diterima"
+                onPress={() => undefined}
+                variant="secondary"
               />
             ) : method === 'qr' ? (
               <AppButton

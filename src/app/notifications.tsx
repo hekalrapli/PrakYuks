@@ -1,6 +1,6 @@
 import { Redirect, useRouter } from 'expo-router';
 import { SymbolView, type SymbolViewProps } from 'expo-symbols';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -24,6 +24,10 @@ import {
   formatNotificationTime,
   type AppNotificationItem,
 } from '@/services/inboxNotificationService';
+import {
+  dismissAllPresentedNotifications,
+  dismissPresentedNotificationsMatching,
+} from '@/services/notificationService';
 import { useAuth } from '@/store/auth-context';
 
 type InboxFilter = 'all' | 'unread';
@@ -109,6 +113,15 @@ export default function NotificationsInboxScreen() {
     return notifications;
   }, [notifications, filter]);
 
+  useEffect(() => {
+    if (!profile?.uid || loading || error) {
+      return;
+    }
+    if (unreadCount === 0) {
+      void dismissAllPresentedNotifications();
+    }
+  }, [profile?.uid, loading, error, unreadCount]);
+
   if (!initializing && !profileLoading && !profile) {
     return <Redirect href="/login" />;
   }
@@ -120,6 +133,7 @@ export default function NotificationsInboxScreen() {
     setMarkingAll(true);
     try {
       await markAllRead();
+      await dismissAllPresentedNotifications();
       showToast('Semua notifikasi ditandai sudah dibaca', 'success');
     } catch (err) {
       showToast(
@@ -137,9 +151,20 @@ export default function NotificationsInboxScreen() {
     if (!profile) {
       return;
     }
+    const remainingUnreadCount = item.read
+      ? unreadCount
+      : Math.max(0, unreadCount - 1);
     if (!item.read) {
       void markRead(item.id);
     }
+    void dismissPresentedNotificationsMatching(
+      {
+        title: item.title,
+        body: item.body,
+        data: item.data,
+      },
+      { remainingUnreadCount }
+    );
 
     const destination = resolveNotificationNavigation(item.data, profile.role);
     if (destination.kind === 'session') {

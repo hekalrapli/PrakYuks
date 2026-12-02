@@ -3,11 +3,15 @@ import { useRouter } from 'expo-router';
 import { useEffect, useRef } from 'react';
 
 import { useToast } from '@/components/ui/toast-provider';
+import { markMatchingInboxNotificationsAsRead } from '@/services/inboxNotificationService';
 import {
   configureForegroundNotificationHandler,
+  dismissAllPresentedNotifications,
   subscribeForegroundNotifications,
   subscribeNotificationResponses,
+  syncAppBadgeCount,
   type NotificationTargetPayload,
+  type TappedNotificationPayload,
 } from '@/services/notificationService';
 import { useAuth } from '@/store/auth-context';
 import type { UserRole } from '@/types/attendance';
@@ -175,7 +179,7 @@ export function useNotificationObserver(): void {
   const { profile, initializing, profileLoading } = useAuth();
   const { showToast } = useToast();
   const handledResponseIdsRef = useRef<Set<string>>(new Set());
-  const pendingTargetRef = useRef<NotificationTargetPayload | null>(null);
+  const pendingTapRef = useRef<TappedNotificationPayload | null>(null);
 
   useEffect(() => {
     configureForegroundNotificationHandler();
@@ -194,14 +198,36 @@ export function useNotificationObserver(): void {
   }, [showToast]);
 
   useEffect(() => {
-    const navigateToTarget = (target: NotificationTargetPayload) => {
+    const syncTappedNotificationWithInbox = (
+      uid: string,
+      payload: TappedNotificationPayload
+    ) => {
+      void markMatchingInboxNotificationsAsRead(uid, {
+        title: payload.title,
+        body: payload.body,
+        data: payload.data,
+      }).then((remainingUnread) => {
+        if (remainingUnread === 0) {
+          void dismissAllPresentedNotifications();
+        } else if (remainingUnread > 0) {
+          void syncAppBadgeCount(remainingUnread);
+        }
+      });
+    };
+
+    const navigateToTappedNotification = (payload: TappedNotificationPayload) => {
       if (initializing || profileLoading || !profile) {
-        pendingTargetRef.current = target;
+        pendingTapRef.current = payload;
         return;
       }
 
-      pendingTargetRef.current = null;
-      const destination = resolveNotificationNavigation(target, profile.role);
+      pendingTapRef.current = null;
+      syncTappedNotificationWithInbox(profile.uid, payload);
+
+      const destination = resolveNotificationNavigation(
+        payload.data,
+        profile.role
+      );
 
       try {
         if (destination.kind === 'session') {
@@ -237,19 +263,17 @@ export function useNotificationObserver(): void {
       }
     };
 
-    if (!initializing && !profileLoading && profile && pendingTargetRef.current) {
-      navigateToTarget(pendingTargetRef.current);
+    if (!initializing && !profileLoading && profile && pendingTapRef.current) {
+      navigateToTappedNotification(pendingTapRef.current);
     }
 
-    const unsubscribeResponses = subscribeNotificationResponses(
-      (target, responseId) => {
-        if (handledResponseIdsRef.current.has(responseId)) {
-          return;
-        }
-        handledResponseIdsRef.current.add(responseId);
-        navigateToTarget(target);
+    const unsubscribeResponses = subscribeNotificationResponses((payload) => {
+      if (handledResponseIdsRef.current.has(payload.id)) {
+        return;
       }
-    );
+      handledResponseIdsRef.current.add(payload.id);
+      navigateToTappedNotification(payload);
+    });
 
     return () => {
       unsubscribeResponses();

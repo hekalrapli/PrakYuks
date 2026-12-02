@@ -60,6 +60,22 @@ export async function submitLeaveRequest(params: {
   }
 
   try {
+    const attendanceDocRef = doc(
+      db,
+      'practicums',
+      practicumId,
+      'sessions',
+      sessionId,
+      'attendance',
+      praktikanId
+    );
+    const attendanceSnap = await getDoc(attendanceDocRef);
+    if (attendanceSnap.exists()) {
+      throw new Error(
+        'Anda sudah tercatat hadir pada sesi ini sehingga tidak dapat mengajukan izin.'
+      );
+    }
+
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const existingSnap = await getDoc(leaveDocRef);
 

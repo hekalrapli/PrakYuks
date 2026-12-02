@@ -34,6 +34,13 @@ service cloud.firestore {
     function session(pid, sid) {
       return get(/databases/$(database)/documents/practicums/$(pid)/sessions/$(sid));
     }
+    function leaveRequestPath(pid, sid, uid) {
+      return /databases/$(database)/documents/practicums/$(pid)/sessions/$(sid)/leaveRequests/$(uid);
+    }
+    function hasBlockingLeave(pid, sid, uid) {
+      return exists(leaveRequestPath(pid, sid, uid))
+        && get(leaveRequestPath(pid, sid, uid)).data.status in ['pending', 'approved'];
+    }
     function qrTokenPath(pid, sid) {
       return /databases/$(database)/documents/practicums/$(pid)/sessions/$(sid)/qr_token/current;
     }
@@ -279,6 +286,7 @@ service cloud.firestore {
             isPeserta(pid)
             && request.auth.uid == uid
             && session(pid, sid).data.status == 'open'
+            && !hasBlockingLeave(pid, sid, uid)
             && request.resource.data.keys().hasOnly(['praktikanId','praktikanName','praktikanNim','status','recordedAt','punctualityStatus','lateMinutes','distance_meter','device_lat','device_lng','is_location_verified','verification_method','qr_token'])
             && request.resource.data.praktikanId == uid
             && request.resource.data.status == 'present'
@@ -322,6 +330,7 @@ service cloud.firestore {
             isPengampu(pid)
             && uid in practicum(pid).data.studentIds
             && session(pid, sid).data.status == 'open'
+            && !hasBlockingLeave(pid, sid, uid)
             && request.resource.data.keys().hasAll(['praktikanId','praktikanName','praktikanNim','status','recordedAt','verification_method','recorded_by'])
             && request.resource.data.keys().hasOnly(['praktikanId','praktikanName','praktikanNim','status','recordedAt','punctualityStatus','lateMinutes','verification_method','recorded_by'])
             && request.resource.data.praktikanId == uid
@@ -347,6 +356,7 @@ service cloud.firestore {
           allow create: if isPeserta(pid)
             && request.auth.uid == uid
             && session(pid, sid).data.status in ['upcoming', 'open']
+            && !exists(/databases/$(database)/documents/practicums/$(pid)/sessions/$(sid)/attendance/$(uid))
             && request.resource.data.keys().hasOnly(['praktikanId','praktikanName','praktikanNim','reason','status','createdAt'])
             && request.resource.data.praktikanId == uid
             && request.resource.data.status == 'pending'

@@ -186,7 +186,13 @@ function PraktikanQrScanner({
   const effectiveStatus = getEffectiveSessionStatus(session);
 
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
-    if (processingRef.current || effectiveStatus !== 'open' || myRecord) {
+    if (
+      processingRef.current ||
+      effectiveStatus !== 'open' ||
+      myRecord ||
+      myLeaveRequest?.status === 'approved' ||
+      myLeaveRequest?.status === 'pending'
+    ) {
       return;
     }
 
@@ -306,6 +312,30 @@ function PraktikanQrScanner({
             description="Anda tidak perlu memindai QR karena pengajuan izin untuk sesi ini telah disetujui."
             actionLabel="Kembali ke detail sesi"
             onAction={navigateBackToSession}
+          />
+        </View>
+      </View>
+    );
+  }
+
+  if (myLeaveRequest?.status === 'pending') {
+    return (
+      <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+        <View style={styles.fallback}>
+          <EmptyState
+            title="Menunggu keputusan izin"
+            description="Anda tidak dapat memindai QR presensi selama pengajuan izin menunggu keputusan asisten. Tunggu keputusan asisten atau batalkan izin terlebih dahulu bila Anda hadir."
+            actionLabel="Lihat status izin"
+            onAction={() =>
+              router.replace({
+                pathname: '/praktikan/session/[sessionId]',
+                params: {
+                  sessionId: session.id,
+                  practicumId: practicum.id,
+                  tab: 'izin',
+                },
+              })
+            }
           />
         </View>
       </View>

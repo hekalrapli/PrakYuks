@@ -4,12 +4,14 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   updateDoc,
+  where,
   writeBatch,
   type DocumentData,
   type Unsubscribe,
@@ -18,7 +20,10 @@ import {
 import type { FirestoreTimestamp } from '@/types/attendance';
 import { getHumanReadableErrorMessage } from './errorHandler';
 import { db } from './firebase';
-import type { NotificationTargetPayload } from './notificationService';
+import {
+  isNotificationTargetMatch,
+  type NotificationTargetPayload,
+} from './notificationService';
 import { timestampToEpochMs } from './paymentDataService';
 
 const MAX_INBOX_ITEMS = 50;
@@ -181,6 +186,73 @@ export async function markAllNotificationsAsRead(
     await batch.commit();
   } catch (error) {
     throw new Error(getHumanReadableErrorMessage(error));
+  }
+}
+
+function normalizeInboxText(value?: string): string {
+  return (value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Menandai dokumen notifikasi belum dibaca di kotak masuk `users/{uid}/notifications`
+ * yang cocok dengan notifikasi OS yang baru diketuk.
+ * Mengembalikan jumlah notifikasi belum dibaca yang tersisa (atau -1 bila gagal),
+ * agar bilah notifikasi OS dapat langsung dibersihkan bila sudah 0.
+ */
+export async function markMatchingInboxNotificationsAsRead(
+  uid: string,
+  criteria: {
+    title?: string;
+    body?: string;
+    data?: NotificationTargetPayload;
+  }
+): Promise<number> {
+  if (!uid) {
+    return -1;
+  }
+
+  try {
+    const unreadQuery = query(
+      collection(db, 'users', uid, 'notifications'),
+      where('read', '==', false),
+      limit(MAX_INBOX_ITEMS)
+    );
+    const snapshot = await getDocs(unreadQuery);
+    if (snapshot.empty) {
+      return 0;
+    }
+
+    const targetTitle = normalizeInboxText(criteria.title);
+    const targetBody = normalizeInboxText(criteria.body);
+
+    const matchedIds: string[] = [];
+    snapshot.docs.forEach((docSnap) => {
+      const item = mapNotificationDoc(docSnap.id, docSnap.data());
+      const dataMatched =
+        criteria.data && isNotificationTargetMatch(item.data, criteria.data);
+      const textMatched =
+        Boolean(targetTitle) &&
+        normalizeInboxText(item.title) === targetTitle &&
+        (!targetBody || normalizeInboxText(item.body) === targetBody);
+
+      if (dataMatched || textMatched) {
+        matchedIds.push(docSnap.id);
+      }
+    });
+
+    if (matchedIds.length === 0) {
+      return snapshot.size;
+    }
+
+    const batch = writeBatch(db);
+    matchedIds.forEach((id) => {
+      batch.update(doc(db, 'users', uid, 'notifications', id), { read: true });
+    });
+    await batch.commit();
+
+    return Math.max(0, snapshot.size - matchedIds.length);
+  } catch {
+    return -1;
   }
 }
 

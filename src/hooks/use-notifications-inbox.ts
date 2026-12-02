@@ -1,5 +1,5 @@
 // src/hooks/use-notifications-inbox.ts
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   deleteUserNotification,
@@ -8,6 +8,10 @@ import {
   subscribeUserNotifications,
   type AppNotificationItem,
 } from '@/services/inboxNotificationService';
+import {
+  dismissAllPresentedNotifications,
+  syncAppBadgeCount,
+} from '@/services/notificationService';
 
 interface InboxState {
   key: string;
@@ -50,6 +54,31 @@ export function useNotificationsInbox(uid?: string) {
     () => notifications.filter((item) => !item.read).map((item) => item.id),
     [notifications]
   );
+
+  const prevUidRef = useRef<string | undefined>(uid);
+  const prevUnreadCountRef = useRef(0);
+
+  useEffect(() => {
+    if (prevUidRef.current !== uid) {
+      prevUidRef.current = uid;
+      prevUnreadCountRef.current = 0;
+    }
+
+    if (!uid || loading || error) {
+      return;
+    }
+
+    const nextUnread = unreadIds.length;
+    const prevUnread = prevUnreadCountRef.current;
+    prevUnreadCountRef.current = nextUnread;
+
+    if (prevUnread > 0 && nextUnread === 0) {
+      void dismissAllPresentedNotifications();
+      return;
+    }
+
+    void syncAppBadgeCount(nextUnread);
+  }, [uid, loading, error, unreadIds.length]);
 
   const retry = useCallback(() => {
     setAttempt((value) => value + 1);

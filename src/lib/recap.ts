@@ -32,6 +32,8 @@ export interface RecapEntry {
   distanceMeter?: number;
   isLocationVerified?: boolean;
   hasLocationData: boolean;
+  /** True bila peserta memiliki pengajuan izin berstatus pending pada sesi ini. */
+  hasPendingLeave?: boolean;
 }
 
 export interface RecapSummary {
@@ -70,6 +72,8 @@ function classifyAttendance(
   distanceMeter?: number;
   isLocationVerified?: boolean;
   hasLocationData: boolean;
+  /** True bila peserta memiliki pengajuan izin berstatus pending pada sesi ini. */
+  hasPendingLeave?: boolean;
 } {
   if (record.verificationMethod === 'manual') {
     return {
@@ -183,6 +187,12 @@ export function buildRecapEntries(
       });
     });
 
+  const pendingLeaveIds = new Set(
+    leaveRequests
+      .filter((request) => request.status === 'pending')
+      .map((request) => request.praktikanId)
+  );
+
   options?.participants?.forEach((participant) => {
     if (!participant.uid || map.has(participant.uid)) {
       return;
@@ -197,6 +207,7 @@ export function buildRecapEntries(
       statusLabel: 'Belum hadir',
       timeDisplay: '—',
       hasLocationData: false,
+      hasPendingLeave: pendingLeaveIds.has(participant.uid),
     });
   });
 
@@ -214,6 +225,7 @@ export function buildRecapEntries(
       statusLabel: 'Belum hadir',
       timeDisplay: '—',
       hasLocationData: false,
+      hasPendingLeave: pendingLeaveIds.has(uid),
     });
   });
 
