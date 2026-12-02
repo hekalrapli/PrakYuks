@@ -281,7 +281,8 @@ service cloud.firestore {
 
         // ---------- Attendance (ID dokumen = UID praktikan) ----------
         match /attendance/{uid} {
-          allow read: if isPengampu(pid)
+          allow read: if isAslab()
+            || isPengampu(pid)
             || (isPraktikan() && request.auth.uid == uid);
 
           allow create: if (
@@ -352,7 +353,8 @@ service cloud.firestore {
 
         // ---------- Leave requests (ID dokumen = UID praktikan) ----------
         match /leaveRequests/{uid} {
-          allow read: if isPengampu(pid)
+          allow read: if isAslab()
+            || isPengampu(pid)
             || (isPraktikan() && request.auth.uid == uid);
 
           allow create: if isPeserta(pid)
