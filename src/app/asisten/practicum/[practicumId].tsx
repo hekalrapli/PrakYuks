@@ -21,6 +21,7 @@ import {
   getEffectiveSessionStatus,
   isSessionActiveNow,
 } from '@/lib/session-date';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { SessionStatus } from '@/types/attendance';
 
@@ -145,7 +146,7 @@ export default function AsistenClassDetailScreen() {
   }
 
   const canManage =
-    profile?.role === 'asisten' && practicum.assistantId === profile.uid;
+    profile?.role === 'asisten' && isAssistantOfPracticum(practicum, profile.uid);
   if (!canManage) {
     return <Redirect href="/asisten" />;
   }

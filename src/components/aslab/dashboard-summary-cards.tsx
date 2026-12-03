@@ -46,10 +46,10 @@ export function DashboardHeroCard({ snapshot }: DashboardHeroCardProps) {
           numberOfLines={1}
           adjustsFontSizeToFit
           style={[styles.heroValue, { color: theme.textPrimary }]}>
-          {summary.labCount}
+          {summary.practicumCount}
         </Text>
         <Text numberOfLines={1} style={[styles.heroLabel, { color: theme.textSecondary }]}>
-          Laboratorium
+          Lab Praktikum
         </Text>
       </Pressable>
 
@@ -247,7 +247,7 @@ export function LabStatusStrip({ items }: LabStatusStripProps) {
               <Text
                 numberOfLines={1}
                 style={[styles.labBuilding, { color: theme.textSecondary }]}>
-                {item.lab.gedung || item.lab.courseName || 'Lokasi laboratorium'}
+                {item.lab.gedung || 'Lokasi laboratorium'}
               </Text>
             </View>
 

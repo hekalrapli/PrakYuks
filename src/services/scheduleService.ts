@@ -42,16 +42,56 @@ function currentClockTime(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
+export function isAssistantOfPracticum(
+  practicum: Pick<Practicum, 'assistantId' | 'assistantIds'> | null | undefined,
+  uid?: string | null
+): boolean {
+  const cleanUid = uid?.trim();
+  if (!practicum || !cleanUid) {
+    return false;
+  }
+  if (practicum.assistantId === cleanUid) {
+    return true;
+  }
+  return Array.isArray(practicum.assistantIds) && practicum.assistantIds.includes(cleanUid);
+}
+
 export function mapPracticum(id: string, data: DocumentData): Practicum {
   const labIdRaw = data.labId ?? data.lab_id;
-  const graceRaw = Number(data.gracePeriodMinutes ?? data.grace_period_minutes);
-  const fineRaw = Number(data.lateFineAmount ?? data.late_fine_amount);
+  const graceRaw = Number(data.gracePeriodMinutes ?? data.grace_period_minutes ?? 15);
+  const fineRaw = Number(data.lateFineAmount ?? data.late_fine_amount ?? 0);
+  const name = typeof data.name === 'string' ? data.name : '';
+  const courseNameRaw =
+    typeof data.courseName === 'string' && data.courseName.trim()
+      ? data.courseName.trim()
+      : typeof data.course_name === 'string' && data.course_name.trim()
+        ? data.course_name.trim()
+        : name;
+
+  const assistantIdSet = new Set<string>();
+  if (Array.isArray(data.assistantIds)) {
+    data.assistantIds.forEach((value: unknown) => {
+      if (typeof value === 'string' && value.trim()) {
+        assistantIdSet.add(value.trim());
+      }
+    });
+  }
+  if (typeof data.assistantId === 'string' && data.assistantId.trim()) {
+    assistantIdSet.add(data.assistantId.trim());
+  }
+  const assistantIds = Array.from(assistantIdSet);
+  const primaryAssistantId =
+    typeof data.assistantId === 'string' && data.assistantId.trim()
+      ? data.assistantId.trim()
+      : assistantIds[0] ?? '';
 
   return {
     id,
-    name: typeof data.name === 'string' ? data.name : '',
+    courseName: courseNameRaw,
+    name,
     className: typeof data.className === 'string' ? data.className : '',
-    assistantId: typeof data.assistantId === 'string' ? data.assistantId : '',
+    assistantId: primaryAssistantId,
+    assistantIds,
     assistantName: typeof data.assistantName === 'string' ? data.assistantName : undefined,
     studentIds: Array.isArray(data.studentIds)
       ? data.studentIds.filter((value: unknown): value is string => typeof value === 'string')
@@ -62,9 +102,11 @@ export function mapPracticum(id: string, data: DocumentData): Practicum {
         ? data.managedByAslabId.trim()
         : undefined,
     gracePeriodMinutes:
-      Number.isFinite(graceRaw) && graceRaw >= 0 ? Math.trunc(graceRaw) : undefined,
+      Number.isFinite(graceRaw) && graceRaw >= 0 ? Math.trunc(graceRaw) : 15,
     lateFineAmount:
-      Number.isFinite(fineRaw) && fineRaw >= 0 ? Math.trunc(fineRaw) : undefined,
+      Number.isFinite(fineRaw) && fineRaw >= 0 ? Math.trunc(fineRaw) : 0,
+    createdAt: data.createdAt ?? null,
+    updatedAt: data.updatedAt ?? null,
   };
 }
 
@@ -127,19 +169,68 @@ function subscribePracticumQuery(
 
 /**
  * FR-13: asisten hanya melihat praktikum yang ia ampu
- * (practicums.assistantId == uid). Praktikum milik asisten lain tidak pernah
- * dikirim ke perangkat ini, bukan sekadar disembunyikan di UI.
+ * (`assistantIds` array-contains uid ATAU `assistantId == uid` untuk dokumen lama).
  */
 export function subscribeAsistenPracticums(
   uid: string,
   onData: DataHandler<Practicum[]>,
   onError?: ErrorHandler
 ): Unsubscribe {
-  return subscribePracticumQuery(
-    query(collection(db, 'practicums'), where('assistantId', '==', uid)),
-    onData,
-    onError
-  );
+  try {
+    const byArray = new Map<string, Practicum>();
+    const byLegacy = new Map<string, Practicum>();
+    let gotArray = false;
+    let gotLegacy = false;
+
+    const emit = () => {
+      if (!gotArray || !gotLegacy) return;
+      const merged = new Map<string, Practicum>();
+      byLegacy.forEach((item, id) => merged.set(id, item));
+      byArray.forEach((item, id) => merged.set(id, item));
+      onData(Array.from(merged.values()));
+    };
+
+    const unsubArray = onSnapshot(
+      query(collection(db, 'practicums'), where('assistantIds', 'array-contains', uid)),
+      (snapshot) => {
+        byArray.clear();
+        snapshot.docs.forEach((docSnap) => {
+          byArray.set(docSnap.id, mapPracticum(docSnap.id, docSnap.data()));
+        });
+        gotArray = true;
+        emit();
+      },
+      (error) => onError?.(getHumanReadableErrorMessage(error))
+    );
+
+    const unsubLegacy = onSnapshot(
+      query(collection(db, 'practicums'), where('assistantId', '==', uid)),
+      (snapshot) => {
+        byLegacy.clear();
+        snapshot.docs.forEach((docSnap) => {
+          byLegacy.set(docSnap.id, mapPracticum(docSnap.id, docSnap.data()));
+        });
+        gotLegacy = true;
+        emit();
+      },
+      (error) => onError?.(getHumanReadableErrorMessage(error))
+    );
+
+    return () => {
+      unsubArray();
+      unsubLegacy();
+    };
+  } catch (error) {
+    onError?.(getHumanReadableErrorMessage(error));
+    return () => {};
+  }
+}
+
+export function subscribeAllPracticums(
+  onData: DataHandler<Practicum[]>,
+  onError?: ErrorHandler
+): Unsubscribe {
+  return subscribePracticumQuery(collection(db, 'practicums'), onData, onError);
 }
 
 /**

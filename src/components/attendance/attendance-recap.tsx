@@ -12,6 +12,7 @@ import { getEffectiveSessionStatus } from '@/lib/session-date';
 import { recordManualAttendanceByAsprak } from '@/services/attendanceService';
 import { formatRupiah } from '@/services/labService';
 import { findLaboratoryForSession } from '@/services/laboratoryService';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session } from '@/types/attendance';
 import { SessionRecapList } from './session-recap-list';
@@ -57,7 +58,7 @@ export function AttendanceRecap({ practicum, session }: AttendanceRecapProps) {
   );
 
   const canManageSession =
-    profile?.role === 'asisten' && practicum.assistantId === profile.uid;
+    profile?.role === 'asisten' && isAssistantOfPracticum(practicum, profile.uid);
   const canManualAttend =
     canManageSession && getEffectiveSessionStatus(session) === 'open';
 

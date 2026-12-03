@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { compareSessions } from '../lib/session-date';
 import {
   autoCloseOverdueSessions,
+  subscribeAllPracticums,
   subscribeAsistenPracticums,
   subscribePraktikanPracticums,
   subscribePracticumSessions,
@@ -24,8 +25,9 @@ interface SessionState {
 const EMPTY_SESSIONS: Record<string, Session[]> = {};
 
 /**
- * Sumber jadwal tunggal untuk kedua peran:
- * - asisten: hanya praktikum dengan `assistantId == uid`
+ * Sumber jadwal tunggal untuk semua peran:
+ * - aslab: seluruh praktikum (`subscribeAllPracticums`) untuk Maps & monitoring
+ * - asisten: praktikum yang ia ampu (`assistantIds` array-contains uid / `assistantId == uid`)
  * - praktikan: hanya praktikum yang memuat uid di `studentIds`
  *
  * `refresh` mempertahankan data yang sudah tampil (tidak diganti skeleton)
@@ -38,7 +40,7 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
   const practicumKey = `${role}|${userId ?? ''}`;
 
   useEffect(() => {
-    if (!userId || role === 'aslab') {
+    if (!userId) {
       return;
     }
 
@@ -51,6 +53,10 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
       setRefreshing(false);
     };
 
+    if (role === 'aslab') {
+      return subscribeAllPracticums(handleData, handleError);
+    }
+
     return role === 'asisten'
       ? subscribeAsistenPracticums(userId, handleData, handleError)
       : subscribePraktikanPracticums(userId, handleData, handleError);
@@ -61,7 +67,7 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
     () => loadedPracticums?.practicums ?? [],
     [loadedPracticums]
   );
-  const practicumsLoading = Boolean(userId) && role !== 'aslab' && !loadedPracticums;
+  const practicumsLoading = Boolean(userId) && !loadedPracticums;
   const practicumsError = loadedPracticums?.error ?? null;
 
   const practicumIdsKey = useMemo(
@@ -142,13 +148,10 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
   }, []);
 
   const refresh = useCallback(() => {
-    if (role === 'aslab') {
-      return;
-    }
     setRefreshing(true);
     setPracticumAttempt((value) => value + 1);
     setSessionsAttempt((value) => value + 1);
-  }, [role]);
+  }, []);
 
   return {
     practicums,

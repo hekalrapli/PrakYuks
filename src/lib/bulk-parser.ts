@@ -2,7 +2,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { validateLaboratoryInput } from '@/services/labService';
+import { validatePracticumFormInput } from '@/services/practicumService';
 import type {
   BulkInsertKind,
   BulkLabRowData,
@@ -21,7 +21,7 @@ export type PickAndParseResult<K extends BulkInsertKind> =
   | { canceled: false; result: BulkParseResult<BulkRowForKind<K>> };
 
 const KIND_LABELS: Record<BulkInsertKind, string> = {
-  labs: 'Daftar Laboratorium',
+  labs: 'Daftar Lab Praktikum',
   praktikan: 'Daftar Praktikan',
   asprak: 'Daftar Asprak',
 };
@@ -126,27 +126,21 @@ export function parseCsvMatrix(content: string): string[][] {
 export function validateLabRowData(
   data: BulkLabRowData
 ): Partial<Record<keyof BulkLabRowData, string>> {
-  const { errors } = validateLaboratoryInput({
-    nama: data.nama,
-    gedung: data.gedung,
+  const { errors } = validatePracticumFormInput({
     courseName: '__template_check__',
-    latitude: data.latitude,
-    longitude: data.longitude,
-    radius_meter: data.radius_meter,
-    grace_period_minutes: data.grace_period_minutes,
-    late_fine_amount: data.late_fine_amount,
+    name: data.nama,
+    className: data.kelas,
+    gracePeriodMinutes: data.grace_period_minutes,
+    lateFineAmount: data.late_fine_amount,
   });
 
   const rowErrors: Partial<Record<keyof BulkLabRowData, string>> = {};
-  if (errors.nama) rowErrors.nama = errors.nama;
-  if (errors.gedung) rowErrors.gedung = errors.gedung;
-  if (errors.latitude) rowErrors.latitude = errors.latitude;
-  if (errors.longitude) rowErrors.longitude = errors.longitude;
-  if (errors.radius_meter) rowErrors.radius_meter = errors.radius_meter;
-  if (errors.grace_period_minutes) {
-    rowErrors.grace_period_minutes = errors.grace_period_minutes;
+  if (errors.name) rowErrors.nama = errors.name;
+  if (errors.className) rowErrors.kelas = errors.className;
+  if (errors.gracePeriodMinutes) {
+    rowErrors.grace_period_minutes = errors.gracePeriodMinutes;
   }
-  if (errors.late_fine_amount) rowErrors.late_fine_amount = errors.late_fine_amount;
+  if (errors.lateFineAmount) rowErrors.late_fine_amount = errors.lateFineAmount;
   return rowErrors;
 }
 
@@ -190,10 +184,7 @@ function buildLabRow(
 
   const data: BulkLabRowData = {
     nama: get('nama'),
-    gedung: get('gedung'),
-    latitude: get('latitude'),
-    longitude: get('longitude'),
-    radius_meter: get('radius_meter'),
+    kelas: get('kelas'),
     grace_period_minutes: get('grace_period_minutes'),
     late_fine_amount: get('late_fine_amount'),
   };

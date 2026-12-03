@@ -18,7 +18,7 @@ import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
-import { useLaboratories } from '@/hooks/use-laboratories';
+import { useAllPracticums } from '@/hooks/use-practicums';
 import { useTheme } from '@/hooks/use-theme';
 import {
   fetchAslabUsers,
@@ -41,15 +41,22 @@ export default function AslabLabTransferScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { showToast } = useToast();
-  const params = useLocalSearchParams<{ sourceLabId?: string; mode?: string }>();
+  const params = useLocalSearchParams<{
+    sourcePracticumId?: string;
+    sourceLabId?: string;
+    mode?: string;
+  }>();
 
-  const { labs, loading, refreshing, error, retry, refresh } = useLaboratories();
+  const { practicums, loading, refreshing, error, retry, refresh } =
+    useAllPracticums();
 
   const initialMode: TransferMemberKind =
     params.mode === 'asprak' ? 'asprak' : 'praktikan';
   const [mode, setMode] = useState<TransferMemberKind>(initialMode);
-  const [sourceLabId, setSourceLabId] = useState(params.sourceLabId ?? '');
-  const [targetLabId, setTargetLabId] = useState('');
+  const [sourceId, setSourceId] = useState(
+    params.sourcePracticumId ?? params.sourceLabId ?? ''
+  );
+  const [targetId, setTargetId] = useState('');
   const [selectedUids, setSelectedUids] = useState<string[]>([]);
 
   const [profilesState, setProfilesState] = useState<{
@@ -69,33 +76,37 @@ export default function AslabLabTransferScreen() {
   const [submitting, setSubmitting] = useState(false);
   const busyRef = useRef(false);
 
-  const sourceLab = useMemo(() => {
-    if (labs.length === 0) {
+  const sourcePracticum = useMemo(() => {
+    if (practicums.length === 0) {
       return null;
     }
-    return labs.find((item) => item.id === sourceLabId) ?? labs[0];
-  }, [labs, sourceLabId]);
+    return practicums.find((item) => item.id === sourceId) ?? practicums[0];
+  }, [practicums, sourceId]);
 
   const targetCandidates = useMemo(
-    () => labs.filter((item) => item.id !== sourceLab?.id),
-    [labs, sourceLab?.id]
+    () => practicums.filter((item) => item.id !== sourcePracticum?.id),
+    [practicums, sourcePracticum?.id]
   );
 
-  const targetLab = useMemo(() => {
+  const targetPracticum = useMemo(() => {
     if (targetCandidates.length === 0) {
       return null;
     }
-    return targetCandidates.find((item) => item.id === targetLabId) ?? targetCandidates[0];
-  }, [targetCandidates, targetLabId]);
+    return (
+      targetCandidates.find((item) => item.id === targetId) ?? targetCandidates[0]
+    );
+  }, [targetCandidates, targetId]);
 
   const sourceMemberUids = useMemo(() => {
-    if (!sourceLab) {
+    if (!sourcePracticum) {
       return [];
     }
-    return mode === 'praktikan' ? sourceLab.studentIds : sourceLab.assistantIds;
-  }, [mode, sourceLab]);
+    return mode === 'praktikan'
+      ? sourcePracticum.studentIds
+      : sourcePracticum.assistantIds;
+  }, [mode, sourcePracticum]);
 
-  const sourceManagerUid = sourceLab?.managedByAslabId ?? '';
+  const sourceManagerUid = sourcePracticum?.managedByAslabId ?? '';
 
   const memberIdsKey = useMemo(
     () =>
@@ -166,8 +177,10 @@ export default function AslabLabTransferScreen() {
 
   const otherAslabCandidates = useMemo(
     () =>
-      aslabUsers.filter((item) => item.uid !== sourceLab?.managedByAslabId),
-    [aslabUsers, sourceLab?.managedByAslabId]
+      aslabUsers.filter(
+        (item) => item.uid !== sourcePracticum?.managedByAslabId
+      ),
+    [aslabUsers, sourcePracticum?.managedByAslabId]
   );
 
   const selectedNextManager = useMemo(() => {
@@ -185,11 +198,11 @@ export default function AslabLabTransferScreen() {
     setSelectedUids([]);
   };
 
-  const handleSelectSourceLab = (id: string) => {
-    setSourceLabId(id);
+  const handleSelectSource = (id: string) => {
+    setSourceId(id);
     setSelectedUids([]);
-    if (targetLabId === id) {
-      setTargetLabId('');
+    if (targetId === id) {
+      setTargetId('');
     }
   };
 
@@ -208,7 +221,12 @@ export default function AslabLabTransferScreen() {
   };
 
   const handleConfirmTransfer = async () => {
-    if (!sourceLab || !targetLab || activeSelectedUids.length === 0 || busyRef.current) {
+    if (
+      !sourcePracticum ||
+      !targetPracticum ||
+      activeSelectedUids.length === 0 ||
+      busyRef.current
+    ) {
       return;
     }
 
@@ -217,20 +235,22 @@ export default function AslabLabTransferScreen() {
     try {
       const result = await transferLabMembers({
         kind: mode,
-        sourceLabId: sourceLab.id,
-        targetLabId: targetLab.id,
+        sourcePracticumId: sourcePracticum.id,
+        targetPracticumId: targetPracticum.id,
         memberUids: activeSelectedUids,
       });
       setConfirmTransfer(false);
       setSelectedUids([]);
       const label = mode === 'praktikan' ? 'praktikan' : 'asprak';
       showToast(
-        `${result.movedCount} ${label} dipindahkan dari ${result.sourceLabName} ke ${result.targetLabName}`,
+        `${result.movedCount} ${label} dipindahkan dari ${result.sourceName} ke ${result.targetName}`,
         'success'
       );
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Gagal memindahkan anggota laboratorium.',
+        err instanceof Error
+          ? err.message
+          : 'Gagal memindahkan anggota lab praktikum.',
         'error'
       );
     } finally {
@@ -240,7 +260,7 @@ export default function AslabLabTransferScreen() {
   };
 
   const handleConfirmReassign = async () => {
-    if (!sourceLab || !selectedNextManager || busyRef.current) {
+    if (!sourcePracticum || !selectedNextManager || busyRef.current) {
       return;
     }
 
@@ -248,17 +268,19 @@ export default function AslabLabTransferScreen() {
     setSubmitting(true);
     try {
       const result = await reassignLabManager({
-        labId: sourceLab.id,
+        practicumId: sourcePracticum.id,
         nextAslabUid: selectedNextManager.uid,
       });
       setConfirmReassign(false);
       showToast(
-        `Penanggung jawab ${result.labName} dialihkan ke ${selectedNextManager.name}`,
+        `Penanggung jawab ${result.practicumName} dialihkan ke ${selectedNextManager.name}`,
         'success'
       );
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Gagal mengalihkan penanggung jawab aslab.',
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengalihkan penanggung jawab aslab.',
         'error'
       );
     } finally {
@@ -269,9 +291,9 @@ export default function AslabLabTransferScreen() {
 
   if (loading) {
     return (
-      <DetailScreen title="Pindah Laboratorium">
+      <DetailScreen title="Pindah Lab Praktikum">
         <View style={styles.fallback}>
-          <LoadingState label="Memuat daftar laboratorium…" />
+          <LoadingState label="Memuat daftar lab praktikum…" />
         </View>
       </DetailScreen>
     );
@@ -279,7 +301,7 @@ export default function AslabLabTransferScreen() {
 
   if (error) {
     return (
-      <DetailScreen title="Pindah Laboratorium">
+      <DetailScreen title="Pindah Lab Praktikum">
         <View style={styles.fallback}>
           <ErrorState message={error} onRetry={retry} />
         </View>
@@ -287,15 +309,15 @@ export default function AslabLabTransferScreen() {
     );
   }
 
-  if (labs.length < 2 || !sourceLab) {
+  if (practicums.length < 2 || !sourcePracticum) {
     return (
-      <DetailScreen title="Pindah Laboratorium">
+      <DetailScreen title="Pindah Lab Praktikum">
         <View style={styles.fallback}>
           <EmptyState
-            title="Minimal 2 laboratorium diperlukan"
-            description="Tambahkan minimal dua laboratorium terlebih dahulu agar praktikan atau asprak dapat dipindahkan antar laboratorium."
-            actionLabel="Tambah laboratorium"
-            onAction={() => router.replace('/aslab/labs/form')}
+            title="Minimal 2 lab praktikum diperlukan"
+            description="Tambahkan minimal dua lab praktikum terlebih dahulu agar praktikan atau asprak dapat dipindahkan."
+            actionLabel="Tambah lab praktikum"
+            onAction={() => router.replace('/aslab/practicums/form')}
           />
         </View>
       </DetailScreen>
@@ -304,14 +326,8 @@ export default function AslabLabTransferScreen() {
 
   const roleLabel = mode === 'praktikan' ? 'praktikan' : 'asprak';
   const idLabel = mode === 'praktikan' ? 'NIM' : 'NIP';
-  const sourceMissingCourse = !sourceLab.courseName.trim();
-  const targetMissingCourse = Boolean(targetLab && !targetLab.courseName.trim());
   const canTransfer =
-    Boolean(targetLab) &&
-    activeSelectedUids.length > 0 &&
-    !sourceMissingCourse &&
-    !targetMissingCourse &&
-    !submitting;
+    Boolean(targetPracticum) && activeSelectedUids.length > 0 && !submitting;
 
   const selectedNamesPreview = activeSelectedUids
     .slice(0, 3)
@@ -319,14 +335,16 @@ export default function AslabLabTransferScreen() {
     .join(', ');
   const extraCount = Math.max(0, activeSelectedUids.length - 3);
   const transferSummaryNames =
-    extraCount > 0 ? `${selectedNamesPreview}, +${extraCount} lainnya` : selectedNamesPreview;
+    extraCount > 0
+      ? `${selectedNamesPreview}, +${extraCount} lainnya`
+      : selectedNamesPreview;
 
-  const currentManager = sourceLab.managedByAslabId
-    ? profilesByUid.get(sourceLab.managedByAslabId)
+  const currentManager = sourcePracticum.managedByAslabId
+    ? profilesByUid.get(sourcePracticum.managedByAslabId)
     : undefined;
 
   return (
-    <DetailScreen title="Pindah Laboratorium">
+    <DetailScreen title="Pindah Lab Praktikum">
       <DraggableDetailSheet enabled={!submitting}>
         <ScrollView
           style={styles.flex}
@@ -347,7 +365,7 @@ export default function AslabLabTransferScreen() {
           <View style={[styles.infoBanner, { backgroundColor: theme.surfaceSubtle }]}>
             <Text style={[styles.infoBannerText, { color: theme.textSecondary }]}>
               Perpindahan hanya memindahkan keanggotaan praktikan dan asprak/aslab antar
-              laboratorium. Jadwal serta sesi praktikum di kedua laboratorium tetap utuh.
+              lab praktikum. Jadwal serta sesi di kedua lab praktikum tetap utuh.
             </Text>
           </View>
 
@@ -359,19 +377,21 @@ export default function AslabLabTransferScreen() {
 
           <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
             <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-              1. Pilih Laboratorium Asal
+              1. Pilih Lab Praktikum Asal
             </Text>
             <View style={styles.optionList}>
-              {labs.map((lab) => {
-                const selected = lab.id === sourceLab.id;
+              {practicums.map((prac) => {
+                const selected = prac.id === sourcePracticum.id;
                 const count =
-                  mode === 'praktikan' ? lab.studentIds.length : lab.assistantIds.length;
+                  mode === 'praktikan'
+                    ? prac.studentIds.length
+                    : prac.assistantIds.length;
                 return (
                   <Pressable
-                    key={lab.id}
+                    key={prac.id}
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
-                    onPress={() => handleSelectSourceLab(lab.id)}
+                    onPress={() => handleSelectSource(prac.id)}
                     style={[
                       styles.labOption,
                       {
@@ -385,7 +405,7 @@ export default function AslabLabTransferScreen() {
                       <Text
                         numberOfLines={1}
                         style={[styles.optionTitle, { color: theme.textPrimary }]}>
-                        {lab.nama}
+                        {prac.name}
                       </Text>
                       <Text style={[styles.optionCount, { color: theme.textSecondary }]}>
                         {count} {roleLabel}
@@ -394,27 +414,20 @@ export default function AslabLabTransferScreen() {
                     <Text
                       numberOfLines={1}
                       style={[styles.meta, { color: theme.textSecondary }]}>
-                      {lab.courseName.trim() || 'Mata kuliah belum diatur'}
-                      {lab.gedung ? ` · ${lab.gedung}` : ''}
+                      {prac.courseName.trim() || 'Mata kuliah belum diatur'}
+                      {prac.className ? ` · Kelas ${prac.className}` : ''}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-            {sourceMissingCourse ? (
-              <View style={[styles.warningBox, { backgroundColor: theme.warningSoft }]}>
-                <Text style={[styles.warningText, { color: theme.warning }]}>
-                  Mata kuliah laboratorium asal belum diisi. Lengkapi di menu Ubah
-                  laboratorium terlebih dahulu.
-                </Text>
-              </View>
-            ) : null}
           </View>
 
           <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
             <View style={styles.rowBetween}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                2. Pilih {mode === 'praktikan' ? 'Praktikan' : 'Asprak'} ({sourceMemberUids.length})
+                2. Pilih {mode === 'praktikan' ? 'Praktikan' : 'Asprak'} (
+                {sourceMemberUids.length})
               </Text>
               {sourceMemberUids.length > 0 ? (
                 <Pressable
@@ -433,7 +446,7 @@ export default function AslabLabTransferScreen() {
 
             {sourceMemberUids.length === 0 ? (
               <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                Belum ada {roleLabel} terdaftar pada {sourceLab.nama}.
+                Belum ada {roleLabel} terdaftar pada {sourcePracticum.name}.
               </Text>
             ) : (
               <View style={styles.optionList}>
@@ -492,19 +505,21 @@ export default function AslabLabTransferScreen() {
 
           <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
             <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-              3. Pilih Laboratorium Tujuan
+              3. Pilih Lab Praktikum Tujuan
             </Text>
             <View style={styles.optionList}>
-              {targetCandidates.map((lab) => {
-                const selected = lab.id === targetLab?.id;
+              {targetCandidates.map((prac) => {
+                const selected = prac.id === targetPracticum?.id;
                 const count =
-                  mode === 'praktikan' ? lab.studentIds.length : lab.assistantIds.length;
+                  mode === 'praktikan'
+                    ? prac.studentIds.length
+                    : prac.assistantIds.length;
                 return (
                   <Pressable
-                    key={lab.id}
+                    key={prac.id}
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
-                    onPress={() => setTargetLabId(lab.id)}
+                    onPress={() => setTargetId(prac.id)}
                     style={[
                       styles.labOption,
                       {
@@ -518,7 +533,7 @@ export default function AslabLabTransferScreen() {
                       <Text
                         numberOfLines={1}
                         style={[styles.optionTitle, { color: theme.textPrimary }]}>
-                        {lab.nama}
+                        {prac.name}
                       </Text>
                       <Text style={[styles.optionCount, { color: theme.textSecondary }]}>
                         {count} {roleLabel}
@@ -527,21 +542,13 @@ export default function AslabLabTransferScreen() {
                     <Text
                       numberOfLines={1}
                       style={[styles.meta, { color: theme.textSecondary }]}>
-                      {lab.courseName.trim() || 'Mata kuliah belum diatur'}
-                      {lab.gedung ? ` · ${lab.gedung}` : ''}
+                      {prac.courseName.trim() || 'Mata kuliah belum diatur'}
+                      {prac.className ? ` · Kelas ${prac.className}` : ''}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-            {targetMissingCourse ? (
-              <View style={[styles.warningBox, { backgroundColor: theme.warningSoft }]}>
-                <Text style={[styles.warningText, { color: theme.warning }]}>
-                  Mata kuliah laboratorium tujuan belum diisi. Lengkapi di menu Ubah
-                  laboratorium terlebih dahulu.
-                </Text>
-              </View>
-            ) : null}
 
             <AppButton
               label={
@@ -561,10 +568,10 @@ export default function AslabLabTransferScreen() {
                 Alihkan Penanggung Jawab Aslab
               </Text>
               <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                Penanggung jawab {sourceLab.nama} saat ini:{' '}
+                Penanggung jawab {sourcePracticum.name} saat ini:{' '}
                 {currentManager
                   ? `${currentManager.name} (${currentManager.identifier})`
-                  : sourceLab.managedByAslabId || 'Belum diatur'}
+                  : sourcePracticum.managedByAslabId || 'Belum diatur'}
               </Text>
 
               {loadingAslabs ? (
@@ -612,7 +619,7 @@ export default function AslabLabTransferScreen() {
                   <AppButton
                     label="Alihkan penanggung jawab"
                     variant="secondary"
-                    disabled={!selectedNextManager || sourceMissingCourse || submitting}
+                    disabled={!selectedNextManager || submitting}
                     loading={submitting}
                     onPress={() => setConfirmReassign(true)}
                   />
@@ -627,8 +634,8 @@ export default function AslabLabTransferScreen() {
         visible={confirmTransfer}
         title={`Pindahkan ${activeSelectedUids.length} ${roleLabel}?`}
         message={
-          targetLab
-            ? `Pindahkan ${transferSummaryNames} dari "${sourceLab.nama}" ke "${targetLab.nama}"? Jadwal dan sesi praktikum di kedua laboratorium tidak dipindahkan.`
+          targetPracticum
+            ? `Pindahkan ${transferSummaryNames} dari "${sourcePracticum.name}" ke "${targetPracticum.name}"? Jadwal dan sesi praktikum di keduanya tidak dipindahkan.`
             : ''
         }
         confirmLabel={submitting ? 'Memindahkan…' : 'Pindahkan'}
@@ -647,7 +654,7 @@ export default function AslabLabTransferScreen() {
         title="Alihkan penanggung jawab Aslab?"
         message={
           selectedNextManager
-            ? `Alihkan penanggung jawab "${sourceLab.nama}" ke ${selectedNextManager.name} (${selectedNextManager.email})? Jadwal praktikum tetap utuh.`
+            ? `Alihkan penanggung jawab "${sourcePracticum.name}" ke ${selectedNextManager.name} (${selectedNextManager.email})? Jadwal praktikum tetap utuh.`
             : ''
         }
         confirmLabel={submitting ? 'Mengalihkan…' : 'Alihkan'}
@@ -667,20 +674,6 @@ export default function AslabLabTransferScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   fallback: { flex: 1, justifyContent: 'center', padding: Spacing.three },
-  sheet: {
-    flex: 1,
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    overflow: 'hidden',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginTop: Spacing.two,
-  },
   content: {
     padding: Spacing.three,
     paddingBottom: Spacing.five,
@@ -747,9 +740,4 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   memberInfo: { flex: 1, minWidth: 0, gap: 2 },
-  warningBox: {
-    borderRadius: Radius.md,
-    padding: Spacing.two,
-  },
-  warningText: { ...Typography.caption, fontWeight: '600' },
 });

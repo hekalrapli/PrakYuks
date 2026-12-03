@@ -19,6 +19,7 @@ import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
 import { getEffectiveSessionStatus } from '@/lib/session-date';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum } from '@/types/attendance';
 
@@ -59,7 +60,7 @@ export default function AsistenSessionsRootScreen() {
       return [];
     }
     return practicums
-      .filter((item) => item.assistantId === assistantUid)
+      .filter((item) => isAssistantOfPracticum(item, assistantUid))
       .sort(
         (a, b) =>
           a.className.localeCompare(b.className, 'id', { numeric: true }) ||

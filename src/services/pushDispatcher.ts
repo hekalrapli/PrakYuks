@@ -342,9 +342,24 @@ async function resolveSessionLocationLabel(
   return 'Laboratorium';
 }
 
+function extractAssistantUids(practicumData: Record<string, unknown>): string[] {
+  const uids = new Set<string>();
+  if (Array.isArray(practicumData.assistantIds)) {
+    practicumData.assistantIds.forEach((uid: unknown) => {
+      if (typeof uid === 'string' && uid.trim()) {
+        uids.add(uid.trim());
+      }
+    });
+  }
+  if (typeof practicumData.assistantId === 'string' && practicumData.assistantId.trim()) {
+    uids.add(practicumData.assistantId.trim());
+  }
+  return Array.from(uids);
+}
+
 /**
  * Event: Jadwal Sesi Baru Ditambahkan (`session_created`).
- * Penerima: seluruh praktikan peserta (`studentIds`) dan asisten pengampu (`assistantId`),
+ * Penerima: seluruh praktikan peserta (`studentIds`) dan asisten pengampu (`assistantIds`/`assistantId`),
  * mengecualikan UID pemicu agar tidak mengirim notifikasi ke dirinya sendiri.
  */
 export async function notifySessionCreated(params: {
@@ -372,17 +387,11 @@ export async function notifySessionCreated(params: {
           (uid: unknown): uid is string => typeof uid === 'string'
         )
       : [];
-    const assistantId =
-      typeof practicumData.assistantId === 'string'
-        ? practicumData.assistantId
-        : '';
+    const assistantUids = extractAssistantUids(practicumData).filter(
+      (uid) => uid !== params.triggeredByUid
+    );
 
-    const recipients = [
-      ...studentIds,
-      ...(assistantId && assistantId !== params.triggeredByUid
-        ? [assistantId]
-        : []),
-    ];
+    const recipients = [...studentIds, ...assistantUids];
 
     if (recipients.length === 0) {
       return;
@@ -494,15 +503,11 @@ export async function notifyScheduleModified(
           (uid: unknown): uid is string => typeof uid === 'string'
         )
       : [];
-    const assistantId =
-      typeof practicumData.assistantId === 'string'
-        ? practicumData.assistantId
-        : '';
+    const assistantUids = extractAssistantUids(practicumData).filter(
+      (uid) => uid !== triggeredByUid
+    );
 
-    const recipients = [
-      ...studentIds,
-      ...(assistantId && assistantId !== triggeredByUid ? [assistantId] : []),
-    ];
+    const recipients = [...studentIds, ...assistantUids];
 
     if (recipients.length === 0) {
       return;
@@ -544,11 +549,8 @@ export async function notifyLeaveSubmitted(params: {
     }
 
     const practicumData = practicumSnap.data();
-    const assistantId =
-      typeof practicumData.assistantId === 'string'
-        ? practicumData.assistantId.trim()
-        : '';
-    if (!assistantId) {
+    const assistantUids = extractAssistantUids(practicumData);
+    if (assistantUids.length === 0) {
       return;
     }
 
@@ -561,7 +563,7 @@ export async function notifyLeaveSubmitted(params: {
     const studentLabel = cleanNim ? `${cleanName} (${cleanNim})` : cleanName;
 
     await dispatchExpoPushNotifications({
-      recipientUids: [assistantId],
+      recipientUids: assistantUids,
       title: 'Pengajuan Izin Baru',
       body: `${studentLabel} mengajukan izin untuk praktikum ${practicumName}. Ketuk notifikasi untuk meninjau.`,
       data: {

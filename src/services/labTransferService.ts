@@ -12,27 +12,26 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 
-import type { Laboratory } from '@/types/attendance';
 import type { UserProfile } from '@/types/auth';
 import { getHumanReadableErrorMessage } from './errorHandler';
-import { auth, db } from './firebase';
-import { mapLaboratory } from './labService';
+import { db } from './firebase';
+import { resolveAssistantDisplayName } from './practicumService';
+import { mapPracticum } from './scheduleService';
 
 export type TransferMemberKind = 'praktikan' | 'asprak';
 
-export interface TransferLabMembersParams {
+export interface TransferPracticumMembersParams {
   kind: TransferMemberKind;
-  sourceLabId: string;
-  targetLabId: string;
+  sourcePracticumId: string;
+  targetPracticumId: string;
   memberUids: string[];
 }
 
-export interface TransferLabMembersResult {
+export interface TransferPracticumMembersResult {
   movedCount: number;
   alreadyInTargetCount: number;
-  syncedPracticumCount: number;
-  sourceLabName: string;
-  targetLabName: string;
+  sourceName: string;
+  targetName: string;
 }
 
 const USER_FETCH_CONCURRENCY = 8;
@@ -80,7 +79,7 @@ async function runWithConcurrency<T>(
 }
 
 /**
- * Mengambil profil pengguna untuk daftar UID tertentu (untuk tampilan Detail Lab & Transfer).
+ * Mengambil profil pengguna untuk daftar UID tertentu (untuk tampilan Detail & Transfer).
  * Dokumen yang tidak ada atau gagal dibaca dilewati agar daftar tetap tampil.
  */
 export async function fetchUsersByIds(
@@ -117,7 +116,7 @@ export async function fetchUsersByIds(
 
 /**
  * Mengambil daftar akun terdaftar berperan `aslab` (limit <= 50 sesuai Security Rules)
- * untuk kebutuhan pengalihan penanggung jawab laboratorium.
+ * untuk kebutuhan pengalihan penanggung jawab Lab Praktikum.
  */
 export async function fetchAslabUsers(): Promise<UserProfile[]> {
   try {
@@ -137,68 +136,26 @@ export async function fetchAslabUsers(): Promise<UserProfile[]> {
   }
 }
 
-function buildLaboratoryContractPayload(
-  lab: Laboratory,
-  overrides: {
-    managedByAslabId?: string;
-    assistantIds?: string[];
-    studentIds?: string[];
-  }
-) {
-  const courseName = lab.courseName.trim();
-  if (!courseName) {
-    throw new Error(
-      `Mata kuliah pada "${lab.nama}" belum diisi. Lengkapi terlebih dahulu melalui menu Ubah laboratorium.`
-    );
-  }
-
-  const managedByAslabId =
-    overrides.managedByAslabId?.trim() ||
-    lab.managedByAslabId.trim() ||
-    auth.currentUser?.uid ||
-    '';
-  if (!managedByAslabId) {
-    throw new Error('Sesi aslab tidak valid. Silakan masuk ulang.');
-  }
-
-  return {
-    nama: lab.nama,
-    gedung: lab.gedung,
-    courseName,
-    latitude: lab.latitude,
-    longitude: lab.longitude,
-    radius_meter: lab.radius_meter,
-    grace_period_minutes: lab.grace_period_minutes,
-    late_fine_amount: lab.late_fine_amount,
-    managedByAslabId,
-    assistantIds: overrides.assistantIds ?? lab.assistantIds,
-    studentIds: overrides.studentIds ?? lab.studentIds,
-    updated_at: serverTimestamp(),
-  };
-}
-
 /**
  * FR-S4-P1-05: Memindahkan praktikan (`studentIds`) atau asprak (`assistantIds`)
- * dari satu laboratorium ke laboratorium lainnya secara atomik via `writeBatch`.
+ * dari satu Lab Praktikum ke Lab Praktikum lainnya secara atomik via `writeBatch`.
  *
- * Jadwal dan sesi praktikum pada kedua laboratorium TIDAK dipindahkan.
- * Jika terdapat dokumen `practicums` tertaut (`labId`), daftar `studentIds` pada
- * praktikum terkait ikut disinkronkan dalam batch yang sama.
+ * Jadwal dan subkoleksi `sessions` pada kedua Lab Praktikum TIDAK dipindahkan.
  */
 export async function transferLabMembers(
-  params: TransferLabMembersParams
-): Promise<TransferLabMembersResult> {
-  const sourceLabId = params.sourceLabId.trim();
-  const targetLabId = params.targetLabId.trim();
+  params: TransferPracticumMembersParams
+): Promise<TransferPracticumMembersResult> {
+  const sourcePracticumId = params.sourcePracticumId.trim();
+  const targetPracticumId = params.targetPracticumId.trim();
   const uniqueMemberUids = Array.from(
     new Set(params.memberUids.map((uid) => uid.trim()).filter(Boolean))
   );
 
-  if (!sourceLabId || !targetLabId) {
-    throw new Error('Laboratorium asal dan tujuan wajib dipilih.');
+  if (!sourcePracticumId || !targetPracticumId) {
+    throw new Error('Lab praktikum asal dan tujuan wajib dipilih.');
   }
-  if (sourceLabId === targetLabId) {
-    throw new Error('Laboratorium tujuan tidak boleh sama dengan laboratorium asal.');
+  if (sourcePracticumId === targetPracticumId) {
+    throw new Error('Lab praktikum tujuan tidak boleh sama dengan asal.');
   }
   if (uniqueMemberUids.length === 0) {
     throw new Error(
@@ -209,27 +166,27 @@ export async function transferLabMembers(
   }
 
   try {
-    const sourceRef = doc(db, 'laboratorium', sourceLabId);
-    const targetRef = doc(db, 'laboratorium', targetLabId);
+    const sourceRef = doc(db, 'practicums', sourcePracticumId);
+    const targetRef = doc(db, 'practicums', targetPracticumId);
     const [sourceSnap, targetSnap] = await Promise.all([
       getDoc(sourceRef),
       getDoc(targetRef),
     ]);
 
     if (!sourceSnap.exists()) {
-      throw new Error('Laboratorium asal tidak ditemukan.');
+      throw new Error('Lab praktikum asal tidak ditemukan.');
     }
     if (!targetSnap.exists()) {
-      throw new Error('Laboratorium tujuan tidak ditemukan.');
+      throw new Error('Lab praktikum tujuan tidak ditemukan.');
     }
 
-    const sourceLab = mapLaboratory(sourceSnap.id, sourceSnap.data());
-    const targetLab = mapLaboratory(targetSnap.id, targetSnap.data());
+    const sourcePrac = mapPracticum(sourceSnap.id, sourceSnap.data());
+    const targetPrac = mapPracticum(targetSnap.id, targetSnap.data());
 
     const sourceList =
-      params.kind === 'praktikan' ? sourceLab.studentIds : sourceLab.assistantIds;
+      params.kind === 'praktikan' ? sourcePrac.studentIds : sourcePrac.assistantIds;
     const targetList =
-      params.kind === 'praktikan' ? targetLab.studentIds : targetLab.assistantIds;
+      params.kind === 'praktikan' ? targetPrac.studentIds : targetPrac.assistantIds;
 
     const sourceSet = new Set(sourceList);
     const movableUids = uniqueMemberUids.filter((uid) => sourceSet.has(uid));
@@ -237,8 +194,8 @@ export async function transferLabMembers(
     if (movableUids.length === 0) {
       throw new Error(
         params.kind === 'praktikan'
-          ? 'Praktikan yang dipilih sudah tidak berada di laboratorium asal.'
-          : 'Asprak yang dipilih sudah tidak berada di laboratorium asal.'
+          ? 'Praktikan yang dipilih sudah tidak berada di lab praktikum asal.'
+          : 'Asprak yang dipilih sudah tidak berada di lab praktikum asal.'
       );
     }
 
@@ -258,68 +215,49 @@ export async function transferLabMembers(
       }
     });
 
-    const sourcePayload = buildLaboratoryContractPayload(sourceLab, {
-      studentIds: params.kind === 'praktikan' ? nextSourceList : sourceLab.studentIds,
-      assistantIds: params.kind === 'asprak' ? nextSourceList : sourceLab.assistantIds,
-    });
-    const targetPayload = buildLaboratoryContractPayload(targetLab, {
-      studentIds: params.kind === 'praktikan' ? nextTargetList : targetLab.studentIds,
-      assistantIds: params.kind === 'asprak' ? nextTargetList : targetLab.assistantIds,
-    });
-
     const batch = writeBatch(db);
-    batch.update(sourceRef, sourcePayload);
-    batch.update(targetRef, targetPayload);
-
-    // Sinkronisasi opsional ke `practicums` tertaut bila sudah memiliki `labId`
-    // (hanya keanggotaan `studentIds`, tidak menyentuh subkoleksi `sessions`).
-    let syncedPracticumCount = 0;
     if (params.kind === 'praktikan') {
-      try {
-        const [sourcePracs, targetPracs] = await Promise.all([
-          getDocs(query(collection(db, 'practicums'), where('labId', '==', sourceLabId))),
-          getDocs(query(collection(db, 'practicums'), where('labId', '==', targetLabId))),
-        ]);
-
-        sourcePracs.forEach((pracDoc) => {
-          const data = pracDoc.data();
-          const currentStudents = Array.isArray(data.studentIds)
-            ? data.studentIds.filter((id: unknown): id is string => typeof id === 'string')
-            : [];
-          const updatedStudents = currentStudents.filter((id) => !movableSet.has(id));
-          if (updatedStudents.length !== currentStudents.length) {
-            batch.update(pracDoc.ref, { studentIds: updatedStudents });
-            syncedPracticumCount += 1;
-          }
-        });
-
-        targetPracs.forEach((pracDoc) => {
-          const data = pracDoc.data();
-          const currentStudents = Array.isArray(data.studentIds)
-            ? data.studentIds.filter((id: unknown): id is string => typeof id === 'string')
-            : [];
-          const existingSet = new Set(currentStudents);
-          const additions = movableUids.filter((id) => !existingSet.has(id));
-          if (additions.length > 0) {
-            batch.update(pracDoc.ref, {
-              studentIds: [...currentStudents, ...additions],
-            });
-            syncedPracticumCount += 1;
-          }
-        });
-      } catch {
-        // Bila Rules `practicums` belum di-publish untuk aslab, tetap commit transfer lab.
-      }
+      batch.update(sourceRef, {
+        studentIds: nextSourceList,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(targetRef, {
+        studentIds: nextTargetList,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const [sourceAssistantName, targetAssistantName] = await Promise.all([
+        resolveAssistantDisplayName(nextSourceList),
+        resolveAssistantDisplayName(nextTargetList),
+      ]);
+      batch.update(sourceRef, {
+        assistantIds: nextSourceList,
+        assistantId: nextSourceList[0] ?? '',
+        assistantName: sourceAssistantName,
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(targetRef, {
+        assistantIds: nextTargetList,
+        assistantId: nextTargetList[0] ?? '',
+        assistantName: targetAssistantName,
+        updatedAt: serverTimestamp(),
+      });
     }
 
     await batch.commit();
 
+    const sourceLabel = sourcePrac.className
+      ? `${sourcePrac.name} (${sourcePrac.className})`
+      : sourcePrac.name;
+    const targetLabel = targetPrac.className
+      ? `${targetPrac.name} (${targetPrac.className})`
+      : targetPrac.name;
+
     return {
       movedCount: movableUids.length,
       alreadyInTargetCount,
-      syncedPracticumCount,
-      sourceLabName: sourceLab.nama,
-      targetLabName: targetLab.nama,
+      sourceName: sourceLabel,
+      targetName: targetLabel,
     };
   } catch (error) {
     throw new Error(getHumanReadableErrorMessage(error));
@@ -328,44 +266,46 @@ export async function transferLabMembers(
 
 /**
  * FR-S4-P1-05: Mengalihkan penanggung jawab Aslab (`managedByAslabId`) pada suatu
- * laboratorium ke akun Aslab lain tanpa mengubah jadwal praktikum.
+ * Lab Praktikum ke akun Aslab lain tanpa mengubah jadwal/sesi praktikum.
  */
 export async function reassignLabManager(params: {
-  labId: string;
+  practicumId: string;
   nextAslabUid: string;
-}): Promise<{ labName: string }> {
-  const labId = params.labId.trim();
+}): Promise<{ practicumName: string }> {
+  const practicumId = params.practicumId.trim();
   const nextAslabUid = params.nextAslabUid.trim();
 
-  if (!labId || !nextAslabUid) {
-    throw new Error('Laboratorium dan aslab pengganti wajib dipilih.');
+  if (!practicumId || !nextAslabUid) {
+    throw new Error('Lab praktikum dan aslab pengganti wajib dipilih.');
   }
 
   try {
-    const labRef = doc(db, 'laboratorium', labId);
-    const [labSnap, aslabSnap] = await Promise.all([
-      getDoc(labRef),
+    const pracRef = doc(db, 'practicums', practicumId);
+    const [pracSnap, aslabSnap] = await Promise.all([
+      getDoc(pracRef),
       getDoc(doc(db, 'users', nextAslabUid)),
     ]);
 
-    if (!labSnap.exists()) {
-      throw new Error('Laboratorium tidak ditemukan.');
+    if (!pracSnap.exists()) {
+      throw new Error('Lab praktikum tidak ditemukan.');
     }
     if (!aslabSnap.exists() || aslabSnap.data()?.role !== 'aslab') {
       throw new Error('Akun tujuan bukan Asisten Laboratorium (Aslab) yang valid.');
     }
 
-    const lab = mapLaboratory(labSnap.id, labSnap.data());
-    if (lab.managedByAslabId === nextAslabUid) {
-      throw new Error('Aslab tersebut sudah menjadi penanggung jawab laboratorium ini.');
+    const prac = mapPracticum(pracSnap.id, pracSnap.data());
+    if (prac.managedByAslabId === nextAslabUid) {
+      throw new Error('Aslab tersebut sudah menjadi penanggung jawab lab praktikum ini.');
     }
 
-    const payload = buildLaboratoryContractPayload(lab, {
+    await updateDoc(pracRef, {
       managedByAslabId: nextAslabUid,
+      updatedAt: serverTimestamp(),
     });
-    await updateDoc(labRef, payload);
 
-    return { labName: lab.nama };
+    return {
+      practicumName: prac.className ? `${prac.name} (${prac.className})` : prac.name,
+    };
   } catch (error) {
     throw new Error(getHumanReadableErrorMessage(error));
   }

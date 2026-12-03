@@ -14,7 +14,6 @@ import { DraggableModalSheet } from '@/components/ui/draggable-sheet';
 import { getPracticumPalette } from '@/constants/pastel';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { formatRupiah } from '@/services/labService';
 import { useThemeMode } from '@/store/theme-context';
 import type { Laboratory, Practicum } from '@/types/attendance';
 
@@ -281,8 +280,7 @@ export function SessionLocationPickerModal({
       }
       return (
         lab.nama.toLowerCase().includes(keyword) ||
-        lab.gedung.toLowerCase().includes(keyword) ||
-        lab.courseName.toLowerCase().includes(keyword)
+        lab.gedung.toLowerCase().includes(keyword)
       );
     });
   }, [labs, query]);
@@ -532,21 +530,6 @@ export function SessionLocationPickerModal({
                         style={[styles.rowSub, { color: theme.textSecondary }]}>
                         {lab.gedung ? `${lab.gedung} · ` : ''}Radius{' '}
                         {lab.radius_meter} m
-                      </Text>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.rowSub,
-                          {
-                            color:
-                              lab.late_fine_amount > 0
-                                ? theme.link
-                                : theme.textTertiary,
-                          },
-                        ]}>
-                        {lab.late_fine_amount > 0
-                          ? `Toleransi ${lab.grace_period_minutes} mnt · Denda ${formatRupiah(lab.late_fine_amount)}`
-                          : `Toleransi ${lab.grace_period_minutes} mnt · Tanpa denda`}
                       </Text>
                     </View>
 

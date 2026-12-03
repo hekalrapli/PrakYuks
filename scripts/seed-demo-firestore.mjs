@@ -27,12 +27,44 @@ import { resolve } from 'node:path';
 import { cert, initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
-// Data jadwal demo ringkas (4 praktikum, 7 sesi). assistantId diisi dinamis dari akun asisten terdaftar.
+// Data jadwal demo ringkas (4 lab praktikum, 7 sesi). assistantIds diisi dinamis dari akun asisten terdaftar.
 const DUMMY_PRACTICUMS = [
-  { id: 'PRK-1', name: 'Praktikum Pemrograman Mobile', className: 'IF-3A', labId: 'lab-mobile' },
-  { id: 'PRK-2', name: 'Praktikum Basis Data', className: 'IF-3A', labId: 'lab-basis-data' },
-  { id: 'PRK-3', name: 'Praktikum Jaringan Komputer', className: 'IF-3A', labId: 'lab-jaringan' },
-  { id: 'PRK-4', name: 'Praktikum Struktur Data', className: 'IF-3A', labId: 'lab-mobile' },
+  {
+    id: 'PRK-1',
+    courseName: 'Pemrograman Mobile',
+    name: 'Praktikum Pemrograman Mobile',
+    className: 'IF-3A',
+    labId: 'lab-mobile',
+    gracePeriodMinutes: 15,
+    lateFineAmount: 5000,
+  },
+  {
+    id: 'PRK-2',
+    courseName: 'Basis Data',
+    name: 'Praktikum Basis Data',
+    className: 'IF-3A',
+    labId: 'lab-basis-data',
+    gracePeriodMinutes: 10,
+    lateFineAmount: 10000,
+  },
+  {
+    id: 'PRK-3',
+    courseName: 'Jaringan Komputer',
+    name: 'Praktikum Jaringan Komputer',
+    className: 'IF-3A',
+    labId: 'lab-jaringan',
+    gracePeriodMinutes: 15,
+    lateFineAmount: 5000,
+  },
+  {
+    id: 'PRK-4',
+    courseName: 'Struktur Data',
+    name: 'Praktikum Struktur Data',
+    className: 'IF-3A',
+    labId: 'lab-mobile',
+    gracePeriodMinutes: 15,
+    lateFineAmount: 5000,
+  },
 ];
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
@@ -60,12 +92,12 @@ const DUMMY_SESSIONS = [
 ];
 
 /**
- * Titik laboratorium demo (FR-P1-02/FR-P1-03 & Sprint 4).
+ * Titik Lab Tempat fisik demo (FR-P1-02/FR-P1-03 & Sprint 4).
  */
 const DUMMY_LABS = [
-  { id: 'lab-mobile', nama: 'Lab Pemrograman 1', gedung: 'Gedung E Lantai 2', courseName: 'Pemrograman Mobile', latitude: -7.049821, longitude: 110.439123, radius_meter: 50, grace_period_minutes: 15, late_fine_amount: 5000 },
-  { id: 'lab-basis-data', nama: 'Lab Pemrograman 2', gedung: 'Gedung E Lantai 2', courseName: 'Basis Data', latitude: -7.0499, longitude: 110.4393, radius_meter: 75, grace_period_minutes: 10, late_fine_amount: 10000 },
-  { id: 'lab-jaringan', nama: 'Lab Jaringan', gedung: 'Gedung E Lantai 3', courseName: 'Jaringan Komputer', latitude: -7.0501, longitude: 110.439, radius_meter: 50, grace_period_minutes: 15, late_fine_amount: 5000 },
+  { id: 'lab-mobile', nama: 'Lab Pemrograman 1', gedung: 'Gedung E Lantai 2', latitude: -7.049821, longitude: 110.439123, radius_meter: 50 },
+  { id: 'lab-basis-data', nama: 'Lab Pemrograman 2', gedung: 'Gedung E Lantai 2', latitude: -7.0499, longitude: 110.4393, radius_meter: 75 },
+  { id: 'lab-jaringan', nama: 'Lab Jaringan', gedung: 'Gedung E Lantai 3', latitude: -7.0501, longitude: 110.439, radius_meter: 50 },
 ];
 
 function parseArgs(argv) {
@@ -204,36 +236,35 @@ async function main() {
     batch.set(
       db.collection('practicums').doc(practicum.id),
       {
+        courseName: practicum.courseName,
         name: practicum.name,
         className: practicum.className,
         labId: practicum.labId,
+        managedByAslabId: aslabId,
         assistantId: assistant.uid,
+        assistantIds: [assistant.uid],
         assistantName: assistant.name,
         studentIds: praktikanIds,
+        gracePeriodMinutes: practicum.gracePeriodMinutes,
+        lateFineAmount: practicum.lateFineAmount,
+        updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true }
     );
   });
 
-  DUMMY_LABS.forEach((laboratory, index) => {
-    const assistant = asistenList[index % asistenList.length];
+  DUMMY_LABS.forEach((laboratory) => {
     batch.set(
       db.collection('laboratorium').doc(laboratory.id),
       {
         nama: laboratory.nama,
         gedung: laboratory.gedung,
-        courseName: laboratory.courseName,
         latitude: laboratory.latitude,
         longitude: laboratory.longitude,
         radius_meter: laboratory.radius_meter,
-        grace_period_minutes: laboratory.grace_period_minutes,
-        late_fine_amount: laboratory.late_fine_amount,
         managedByAslabId: aslabId,
-        assistantIds: [assistant.uid],
-        studentIds: praktikanIds,
         updated_at: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
+      }
     );
   });
 

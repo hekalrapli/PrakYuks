@@ -30,7 +30,7 @@ import type {
   BulkMemberRowData,
   BulkParseResult,
   BulkRowItem,
-  Laboratory,
+  Practicum,
 } from '@/types/attendance';
 
 interface BulkCsvPanelProps<K extends BulkInsertKind> {
@@ -41,8 +41,9 @@ interface BulkCsvPanelProps<K extends BulkInsertKind> {
   parseResult: BulkParseResult<BulkRowForKind<K>> | null;
   onParsed: (result: BulkParseResult<BulkRowForKind<K>> | null) => void;
   courseName?: string;
-  existingLabs?: Laboratory[];
-  targetLab?: Laboratory | null;
+  defaultLabId?: string;
+  existingPracticums?: Practicum[];
+  targetPracticum?: Practicum | null;
   managedByAslabId?: string;
 }
 
@@ -54,8 +55,9 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
   parseResult,
   onParsed,
   courseName,
-  existingLabs,
-  targetLab,
+  defaultLabId,
+  existingPracticums,
+  targetPracticum,
   managedByAslabId,
 }: BulkCsvPanelProps<K>) {
   const theme = useTheme();
@@ -88,7 +90,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
         const validated = validateBulkLabRows(
           candidateRows as BulkRowItem<BulkLabRowData>[],
           courseName ?? '',
-          existingLabs ?? []
+          existingPracticums ?? []
         ) as BulkRowItem<BulkRowForKind<K>>[];
         if (validationRunRef.current === currentRun) {
           stagingRowsRef.current = validated;
@@ -97,7 +99,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
         return;
       }
 
-      if (!targetLab) {
+      if (!targetPracticum) {
         return;
       }
 
@@ -128,7 +130,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
         const validated = (await validateBulkMemberRows(
           memberKind,
           candidateRows as BulkRowItem<BulkMemberRowData>[],
-          targetLab,
+          targetPracticum,
           cache
         )) as BulkRowItem<BulkRowForKind<K>>[];
         if (validationRunRef.current === currentRun) {
@@ -152,7 +154,7 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
         }
       }
     },
-    [kind, courseName, existingLabs, targetLab, showToast]
+    [kind, courseName, existingPracticums, targetPracticum, showToast]
   );
 
   useEffect(() => {
@@ -336,13 +338,15 @@ export function BulkCsvPanel<K extends BulkInsertKind>({
         kind === 'labs'
           ? await commitBulkLabs({
               courseName: courseName ?? '',
+              defaultLabId,
               rows: stagingRowsRef.current as BulkRowItem<BulkLabRowData>[],
               managedByAslabId,
             })
           : await commitBulkMembers({
               kind: kind as 'praktikan' | 'asprak',
-              labId: targetLab?.id ?? '',
+              practicumId: targetPracticum?.id ?? '',
               rows: stagingRowsRef.current as BulkRowItem<BulkMemberRowData>[],
+              knownNames: memberLookupCacheRef.current?.nameByUid,
             });
 
       setCommitSummary(summary);

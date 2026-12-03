@@ -18,25 +18,18 @@ import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useLaboratories } from '@/hooks/use-laboratories';
+import { useAllPracticums } from '@/hooks/use-practicums';
 import { useTheme } from '@/hooks/use-theme';
+import { formatRupiah, parseIntegerInput } from '@/services/labService';
 import {
-  createLaboratory,
-  formatRupiah,
-  LABORATORY_FINE_DEFAULT,
-  LABORATORY_GRACE_PERIOD_DEFAULT,
-  LABORATORY_GRACE_PERIOD_MAX,
-  LABORATORY_GRACE_PERIOD_MIN,
-  LABORATORY_RADIUS_MAX,
-  LABORATORY_RADIUS_MIN,
-  parseIntegerInput,
-  validateLaboratoryInput,
-  type LaboratoryFieldKey,
-} from '@/services/labService';
-import {
-  getCurrentCoordinates,
-  LocationServiceError,
-  requestLocationPermission,
-} from '@/services/locationService';
+  createPracticumAslab,
+  PRACTICUM_FINE_DEFAULT,
+  PRACTICUM_GRACE_PERIOD_DEFAULT,
+  PRACTICUM_GRACE_PERIOD_MAX,
+  PRACTICUM_GRACE_PERIOD_MIN,
+  validatePracticumFormInput,
+  type PracticumFieldKey,
+} from '@/services/practicumService';
 import { useAuth } from '@/store/auth-context';
 import type { BulkLabRowData, BulkParseResult } from '@/types/attendance';
 
@@ -51,28 +44,24 @@ export default function AslabBulkLabsScreen() {
   const theme = useTheme();
   const { profile } = useAuth();
   const { showToast } = useToast();
-  const { labs } = useLaboratories();
+  const { practicums } = useAllPracticums();
+  const { labs: labPlaces } = useLaboratories();
 
   const [courseName, setCourseName] = useState('');
   const [courseTouched, setCourseTouched] = useState(false);
+  const [defaultLabId, setDefaultLabId] = useState('');
   const [mode, setMode] = useState<InsertMode>('single');
 
-  const [nama, setNama] = useState('');
-  const [gedung, setGedung] = useState('');
-  const [latitude, setLatitude] = useState('');
-  const [longitude, setLongitude] = useState('');
-  const [radiusMeter, setRadiusMeter] = useState('50');
+  const [name, setName] = useState('');
+  const [className, setClassName] = useState('');
   const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
-    String(LABORATORY_GRACE_PERIOD_DEFAULT)
+    String(PRACTICUM_GRACE_PERIOD_DEFAULT)
   );
   const [lateFineAmount, setLateFineAmount] = useState(
-    String(LABORATORY_FINE_DEFAULT)
+    String(PRACTICUM_FINE_DEFAULT)
   );
-  const [touched, setTouched] = useState<Partial<Record<LaboratoryFieldKey, boolean>>>(
-    {}
-  );
+  const [touched, setTouched] = useState<Partial<Record<PracticumFieldKey, boolean>>>({});
   const [submitting, setSubmitting] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [parseResult, setParseResult] =
     useState<BulkParseResult<BulkLabRowData> | null>(null);
@@ -80,12 +69,12 @@ export default function AslabBulkLabsScreen() {
 
   const existingCourses = useMemo(() => {
     const unique = new Set<string>();
-    labs.forEach((lab) => {
-      const trimmed = lab.courseName.trim();
+    practicums.forEach((item) => {
+      const trimmed = item.courseName.trim();
       if (trimmed) unique.add(trimmed);
     });
     return Array.from(unique).sort((a, b) => a.localeCompare(b, 'id'));
-  }, [labs]);
+  }, [practicums]);
 
   const trimmedCourse = courseName.trim();
   const courseError = !trimmedCourse
@@ -95,57 +84,18 @@ export default function AslabBulkLabsScreen() {
       : undefined;
   const courseReady = !courseError;
 
-  const { errors } = validateLaboratoryInput({
+  const { errors } = validatePracticumFormInput({
     courseName,
-    nama,
-    gedung,
-    latitude,
-    longitude,
-    radius_meter: radiusMeter,
-    grace_period_minutes: gracePeriodMinutes,
-    late_fine_amount: lateFineAmount,
+    name,
+    className,
+    labId: defaultLabId,
+    gracePeriodMinutes,
+    lateFineAmount,
   });
   const isSingleValid = Object.keys(errors).length === 0;
 
-  const markTouched = (field: LaboratoryFieldKey) => {
+  const markTouched = (field: PracticumFieldKey) => {
     setTouched((curr) => ({ ...curr, [field]: true }));
-  };
-
-  const handleUseCurrentLocation = async () => {
-    if (locating || submitting) {
-      return;
-    }
-
-    setLocating(true);
-    setFormError(null);
-    try {
-      const granted = await requestLocationPermission();
-      if (!granted) {
-        setFormError(
-          'Izin lokasi belum diberikan. Aktifkan izin lokasi di Pengaturan atau isi koordinat secara manual.'
-        );
-        return;
-      }
-
-      const position = await getCurrentCoordinates();
-      setLatitude(position.latitude.toFixed(6));
-      setLongitude(position.longitude.toFixed(6));
-      setTouched((curr) => ({ ...curr, latitude: true, longitude: true }));
-      showToast(
-        position.mocked
-          ? 'Koordinat terisi (terdeteksi lokasi simulasi/mock)'
-          : 'Koordinat lokasi saat ini berhasil diisi',
-        'success'
-      );
-    } catch (err) {
-      const message =
-        err instanceof LocationServiceError || err instanceof Error
-          ? err.message
-          : 'Gagal membaca lokasi perangkat saat ini.';
-      setFormError(message);
-    } finally {
-      setLocating(false);
-    }
   };
 
   const handleSingleSubmit = async () => {
@@ -157,13 +107,10 @@ export default function AslabBulkLabsScreen() {
       setCourseTouched(true);
       setTouched({
         courseName: true,
-        nama: true,
-        gedung: true,
-        latitude: true,
-        longitude: true,
-        radius_meter: true,
-        grace_period_minutes: true,
-        late_fine_amount: true,
+        name: true,
+        className: true,
+        gracePeriodMinutes: true,
+        lateFineAmount: true,
       });
       return;
     }
@@ -173,28 +120,27 @@ export default function AslabBulkLabsScreen() {
     setFormError(null);
 
     try {
-      await createLaboratory(
+      await createPracticumAslab(
         {
           courseName,
-          nama,
-          gedung,
-          latitude,
-          longitude,
-          radius_meter: radiusMeter,
-          grace_period_minutes: gracePeriodMinutes,
-          late_fine_amount: lateFineAmount,
+          name,
+          className,
+          labId: defaultLabId,
+          gracePeriodMinutes,
+          lateFineAmount,
         },
         { managedByAslabId: profile?.uid }
       );
-      showToast(`Laboratorium untuk ${trimmedCourse} berhasil ditambahkan`, 'success');
-      setNama('');
-      setGedung('');
-      setLatitude('');
-      setLongitude('');
+      showToast(
+        `Lab praktikum "${name.trim()} (${className.trim()})" berhasil ditambahkan`,
+        'success'
+      );
+      setName('');
+      setClassName('');
       setTouched({});
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : 'Gagal menyimpan data laboratorium.'
+        err instanceof Error ? err.message : 'Gagal menyimpan data lab praktikum.'
       );
     } finally {
       savingRef.current = false;
@@ -202,8 +148,6 @@ export default function AslabBulkLabsScreen() {
     }
   };
 
-  const coordKeyboardType =
-    Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
   const parsedFinePreview = parseIntegerInput(lateFineAmount);
   const fineHelper =
     parsedFinePreview !== null
@@ -213,7 +157,7 @@ export default function AslabBulkLabsScreen() {
       : 'Masukkan bilangan bulat >= 0 (Rupiah).';
 
   return (
-    <DetailScreen title="Tambah Laboratorium">
+    <DetailScreen title="Lab Praktikum per Matkul">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.flex}>
@@ -224,10 +168,10 @@ export default function AslabBulkLabsScreen() {
             keyboardShouldPersistTaps="handled">
             <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                Pilih Mata Kuliah
+                1. Pilih Mata Kuliah Induk
               </Text>
               <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                Isi satu mata kuliah yang menjadi induk seluruh laboratorium pada alur
+                Isi satu mata kuliah yang menjadi induk seluruh lab praktikum pada alur
                 ini.
               </Text>
 
@@ -238,7 +182,7 @@ export default function AslabBulkLabsScreen() {
                 onChangeText={setCourseName}
                 onBlur={() => setCourseTouched(true)}
                 error={courseTouched || touched.courseName ? courseError : undefined}
-                helper="Wajib diisi sebelum menambahkan laboratorium."
+                helper="Wajib diisi sebelum menambahkan lab praktikum."
                 maxLength={100}
                 required
                 editable={!submitting}
@@ -282,6 +226,64 @@ export default function AslabBulkLabsScreen() {
                   </View>
                 </View>
               ) : null}
+
+              {labPlaces.length > 0 ? (
+                <View style={styles.chipSection}>
+                  <Text style={[styles.meta, { color: theme.textSecondary }]}>
+                    Lab Tempat default (opsional):
+                  </Text>
+                  <View style={styles.chipRow}>
+                    <Pressable
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: !defaultLabId }}
+                      onPress={() => setDefaultLabId('')}
+                      style={[
+                        styles.courseChip,
+                        {
+                          backgroundColor: !defaultLabId
+                            ? theme.primarySoft
+                            : theme.surfaceSubtle,
+                          borderColor: !defaultLabId ? theme.primary : theme.border,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.courseChipText,
+                          { color: !defaultLabId ? theme.primary : theme.textPrimary },
+                        ]}>
+                        Bebas per sesi
+                      </Text>
+                    </Pressable>
+                    {labPlaces.map((place) => {
+                      const active = defaultLabId === place.id;
+                      return (
+                        <Pressable
+                          key={place.id}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => setDefaultLabId(place.id)}
+                          style={[
+                            styles.courseChip,
+                            {
+                              backgroundColor: active
+                                ? theme.primarySoft
+                                : theme.surfaceSubtle,
+                              borderColor: active ? theme.primary : theme.border,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.courseChipText,
+                              { color: active ? theme.primary : theme.textPrimary },
+                            ]}>
+                            {place.nama}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
             </View>
 
             <SegmentedControl<InsertMode>
@@ -293,16 +295,16 @@ export default function AslabBulkLabsScreen() {
             {mode === 'single' ? (
               <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
                 <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                  Tambah Satu Laboratorium
+                  Tambah Satu Lab Praktikum
                 </Text>
 
                 <AppTextField
-                  label="Nama laboratorium"
-                  placeholder="Contoh: Laboratorium Basis Data"
-                  value={nama}
-                  onChangeText={setNama}
-                  onBlur={() => markTouched('nama')}
-                  error={touched.nama ? errors.nama : undefined}
+                  label="Nama lab praktikum"
+                  placeholder="Contoh: Praktikum Pemrograman Mobile"
+                  value={name}
+                  onChangeText={setName}
+                  onBlur={() => markTouched('name')}
+                  error={touched.name ? errors.name : undefined}
                   helper="Wajib diisi, maksimal 100 karakter."
                   maxLength={100}
                   required
@@ -310,63 +312,14 @@ export default function AslabBulkLabsScreen() {
                 />
 
                 <AppTextField
-                  label="Gedung / lokasi"
-                  placeholder="Contoh: Gedung E Lantai 2"
-                  value={gedung}
-                  onChangeText={setGedung}
-                  onBlur={() => markTouched('gedung')}
-                  error={touched.gedung ? errors.gedung : undefined}
-                  helper="Opsional, maksimal 100 karakter."
-                  maxLength={100}
-                  editable={!submitting}
-                />
-
-                <AppButton
-                  label={locating ? 'Mengambil lokasi…' : 'Gunakan Lokasi Saya Saat Ini'}
-                  variant="secondary"
-                  onPress={handleUseCurrentLocation}
-                  disabled={submitting || locating}
-                  loading={locating}
-                />
-
-                <AppTextField
-                  label="Latitude"
-                  placeholder="Contoh: -7.049821"
-                  value={latitude}
-                  onChangeText={setLatitude}
-                  onBlur={() => markTouched('latitude')}
-                  error={touched.latitude ? errors.latitude : undefined}
-                  helper="Derajat desimal antara -90 sampai 90."
-                  keyboardType={coordKeyboardType}
-                  autoCorrect={false}
-                  required
-                  editable={!submitting}
-                />
-
-                <AppTextField
-                  label="Longitude"
-                  placeholder="Contoh: 110.439123"
-                  value={longitude}
-                  onChangeText={setLongitude}
-                  onBlur={() => markTouched('longitude')}
-                  error={touched.longitude ? errors.longitude : undefined}
-                  helper="Derajat desimal antara -180 sampai 180."
-                  keyboardType={coordKeyboardType}
-                  autoCorrect={false}
-                  required
-                  editable={!submitting}
-                />
-
-                <AppTextField
-                  label="Cakupan lokasi presensi (meter)"
-                  placeholder="Contoh: 50"
-                  value={radiusMeter}
-                  onChangeText={setRadiusMeter}
-                  onBlur={() => markTouched('radius_meter')}
-                  error={touched.radius_meter ? errors.radius_meter : undefined}
-                  helper={`Angka ${LABORATORY_RADIUS_MIN} sampai ${LABORATORY_RADIUS_MAX} meter.`}
-                  keyboardType={coordKeyboardType}
-                  autoCorrect={false}
+                  label="Kelas / kelompok"
+                  placeholder="Contoh: IF-3A"
+                  value={className}
+                  onChangeText={setClassName}
+                  onBlur={() => markTouched('className')}
+                  error={touched.className ? errors.className : undefined}
+                  helper="Wajib diisi, maksimal 30 karakter."
+                  maxLength={30}
                   required
                   editable={!submitting}
                 />
@@ -376,13 +329,11 @@ export default function AslabBulkLabsScreen() {
                   placeholder="Contoh: 15"
                   value={gracePeriodMinutes}
                   onChangeText={setGracePeriodMinutes}
-                  onBlur={() => markTouched('grace_period_minutes')}
+                  onBlur={() => markTouched('gracePeriodMinutes')}
                   error={
-                    touched.grace_period_minutes
-                      ? errors.grace_period_minutes
-                      : undefined
+                    touched.gracePeriodMinutes ? errors.gracePeriodMinutes : undefined
                   }
-                  helper={`Bilangan bulat ${LABORATORY_GRACE_PERIOD_MIN}–${LABORATORY_GRACE_PERIOD_MAX} menit.`}
+                  helper={`Bilangan bulat ${PRACTICUM_GRACE_PERIOD_MIN}–${PRACTICUM_GRACE_PERIOD_MAX} menit.`}
                   keyboardType="number-pad"
                   autoCorrect={false}
                   required
@@ -394,10 +345,8 @@ export default function AslabBulkLabsScreen() {
                   placeholder="Contoh: 5000"
                   value={lateFineAmount}
                   onChangeText={setLateFineAmount}
-                  onBlur={() => markTouched('late_fine_amount')}
-                  error={
-                    touched.late_fine_amount ? errors.late_fine_amount : undefined
-                  }
+                  onBlur={() => markTouched('lateFineAmount')}
+                  error={touched.lateFineAmount ? errors.lateFineAmount : undefined}
                   helper={fineHelper}
                   keyboardType="number-pad"
                   autoCorrect={false}
@@ -415,7 +364,7 @@ export default function AslabBulkLabsScreen() {
                 ) : null}
 
                 <AppButton
-                  label="Simpan laboratorium"
+                  label="Simpan lab praktikum"
                   disabled={!isSingleValid || submitting}
                   loading={submitting}
                   onPress={handleSingleSubmit}
@@ -426,11 +375,12 @@ export default function AslabBulkLabsScreen() {
                 kind="labs"
                 contextReady={courseReady}
                 contextLabel={`Mata kuliah terpilih: ${trimmedCourse}`}
-                contextBlockedHint="Isi mata kuliah di atas terlebih dahulu sebelum menambahkan daftar laboratorium."
+                contextBlockedHint="Isi mata kuliah di atas terlebih dahulu sebelum menambahkan daftar lab praktikum."
                 parseResult={parseResult}
                 onParsed={setParseResult}
                 courseName={trimmedCourse}
-                existingLabs={labs}
+                defaultLabId={defaultLabId}
+                existingPracticums={practicums}
                 managedByAslabId={profile?.uid}
               />
             )}
@@ -443,20 +393,6 @@ export default function AslabBulkLabsScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  sheet: {
-    flex: 1,
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    overflow: 'hidden',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginTop: Spacing.two,
-  },
   content: {
     padding: Spacing.three,
     paddingBottom: Spacing.five,
@@ -479,7 +415,7 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   courseChip: {
-    minHeight: 44,
+    minHeight: 40,
     justifyContent: 'center',
     borderRadius: Radius.pill,
     borderWidth: 1,

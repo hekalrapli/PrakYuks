@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { Spacing } from '@/constants/theme';
 import { useSessionDetail } from '@/hooks/use-session-detail';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 
 export default function AsistenSessionScreen() {
@@ -66,7 +67,7 @@ export default function AsistenSessionScreen() {
 
   // Authorisasi: asisten yang tidak mengampu praktikum ini tidak boleh melihat
   // detail sesi maupun mengubah statusnya.
-  if (practicum.assistantId !== profile?.uid) {
+  if (!isAssistantOfPracticum(practicum, profile?.uid)) {
     return <Redirect href="/asisten" />;
   }
 

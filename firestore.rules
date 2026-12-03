@@ -26,7 +26,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/practicums/$(pid));
     }
     function isPengampu(pid) {
-      return isAsisten() && practicum(pid).data.assistantId == request.auth.uid;
+      return isAsisten() && (
+        practicum(pid).data.assistantId == request.auth.uid
+        || ('assistantIds' in practicum(pid).data
+            && practicum(pid).data.assistantIds is list
+            && request.auth.uid in practicum(pid).data.assistantIds)
+      );
     }
     function isPeserta(pid) {
       return isPraktikan() && request.auth.uid in practicum(pid).data.studentIds;
@@ -160,25 +165,22 @@ service cloud.firestore {
       }
     }
 
-    // ---------- Laboratorium & Geofence ----------
+    // ---------- Laboratorium (Lab Tempat & Geofence) ----------
     match /laboratorium/{labId} {
-      // Asisten, praktikan, dan aslab yang terdaftar dapat membaca titik lokasi & radius lab.
+      // Asisten, praktikan, dan aslab yang terdaftar dapat membaca titik lokasi & radius lab tempat.
       allow read: if isAsisten() || isPraktikan() || isAslab();
 
       function validLaboratoryData(data) {
         return data.keys().hasAll([
-            'nama','gedung','courseName','latitude','longitude',
-            'radius_meter','grace_period_minutes','late_fine_amount',
-            'managedByAslabId','assistantIds','studentIds','updated_at'
+            'nama','gedung','latitude','longitude',
+            'radius_meter','managedByAslabId','updated_at'
           ])
           && data.keys().hasOnly([
-            'nama','gedung','courseName','latitude','longitude',
-            'radius_meter','grace_period_minutes','late_fine_amount',
-            'managedByAslabId','assistantIds','studentIds','updated_at'
+            'nama','gedung','latitude','longitude',
+            'radius_meter','managedByAslabId','updated_at'
           ])
           && str(data.nama, 1, 100)
           && str(data.gedung, 0, 100)
-          && str(data.courseName, 1, 100)
           && data.latitude is number
           && data.latitude >= -90
           && data.latitude <= 90
@@ -188,18 +190,11 @@ service cloud.firestore {
           && data.radius_meter is number
           && data.radius_meter >= 1
           && data.radius_meter <= 1000
-          && data.grace_period_minutes is int
-          && data.grace_period_minutes >= 0
-          && data.grace_period_minutes <= 120
-          && data.late_fine_amount is int
-          && data.late_fine_amount >= 0
           && str(data.managedByAslabId, 1, 128)
-          && data.assistantIds is list
-          && data.studentIds is list
           && data.updated_at == request.time;
       }
 
-      // Hanya aslab yang dapat membuat, mengubah, atau menghapus lokasi & kebijakan lab.
+      // Hanya aslab yang dapat membuat, mengubah, atau menghapus lab tempat & radius geofence.
       allow create: if isAslab()
         && validLaboratoryData(request.resource.data)
         && request.resource.data.managedByAslabId == request.auth.uid;
@@ -210,14 +205,17 @@ service cloud.firestore {
       allow delete: if isAslab();
     }
 
-    // ---------- Practicums ----------
+    // ---------- Practicums (Lab Praktikum) ----------
     match /practicums/{pid} {
-      // Aslab baca semua; asisten pengampu & praktikan peserta baca kelasnya.
+      // Aslab baca semua; asisten pengampu (tunggal maupun multi-asprak) & praktikan peserta baca kelasnya.
       allow read: if isAslab()
-        || (isAsisten() && resource.data.assistantId == request.auth.uid)
+        || (isAsisten() && (
+          resource.data.assistantId == request.auth.uid
+          || request.auth.uid in resource.data.assistantIds
+        ))
         || (isPraktikan() && request.auth.uid in resource.data.studentIds);
 
-      // FR-S4-P1-02 & FR-S4-P1-05: CRUD praktikum & distribusi peserta/asprak dikelola Aslab.
+      // FR-S4-P1-02 & FR-S4-P1-05: CRUD lab praktikum & distribusi peserta/asprak dikelola Aslab.
       allow create, update, delete: if isAslab();
 
       // ---------- Sessions ----------

@@ -27,6 +27,7 @@ import {
   clearSessionQrToken,
   rotateSessionQrToken,
 } from '@/services/qrPresenceService';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session } from '@/types/attendance';
 
@@ -84,7 +85,7 @@ export default function AsistenQrScreen() {
     return renderFallback();
   }
 
-  if (practicum.assistantId !== profile?.uid) {
+  if (!isAssistantOfPracticum(practicum, profile?.uid)) {
     return <Redirect href="/asisten" />;
   }
 

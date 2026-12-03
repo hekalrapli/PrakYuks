@@ -21,14 +21,8 @@ import { useLaboratory } from '@/hooks/use-laboratories';
 import { useTheme } from '@/hooks/use-theme';
 import {
   createLaboratory,
-  formatRupiah,
-  LABORATORY_FINE_DEFAULT,
-  LABORATORY_GRACE_PERIOD_DEFAULT,
-  LABORATORY_GRACE_PERIOD_MAX,
-  LABORATORY_GRACE_PERIOD_MIN,
   LABORATORY_RADIUS_MAX,
   LABORATORY_RADIUS_MIN,
-  parseIntegerInput,
   updateLaboratory,
   validateLaboratoryInput,
   type LaboratoryFieldKey,
@@ -50,18 +44,11 @@ export default function AslabLabFormScreen() {
   const isEditing = Boolean(labId);
   const { lab, loading, error, retry } = useLaboratory(labId);
 
-  const [courseName, setCourseName] = useState('');
   const [nama, setNama] = useState('');
   const [gedung, setGedung] = useState('');
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [radiusMeter, setRadiusMeter] = useState('50');
-  const [gracePeriodMinutes, setGracePeriodMinutes] = useState(
-    String(LABORATORY_GRACE_PERIOD_DEFAULT)
-  );
-  const [lateFineAmount, setLateFineAmount] = useState(
-    String(LABORATORY_FINE_DEFAULT)
-  );
   const [touched, setTouched] = useState<Partial<Record<LaboratoryFieldKey, boolean>>>(
     {}
   );
@@ -73,25 +60,22 @@ export default function AslabLabFormScreen() {
 
   useEffect(() => {
     if (isEditing && lab && !initializedRef.current) {
-      setCourseName(lab.courseName);
       setNama(lab.nama);
       setGedung(lab.gedung);
       setLatitude(String(lab.latitude));
       setLongitude(String(lab.longitude));
       setRadiusMeter(String(lab.radius_meter));
-      setGracePeriodMinutes(String(lab.grace_period_minutes));
-      setLateFineAmount(String(lab.late_fine_amount));
       initializedRef.current = true;
     }
   }, [isEditing, lab]);
 
-  const screenTitle = isEditing ? 'Ubah Laboratorium' : 'Tambah Laboratorium';
+  const screenTitle = isEditing ? 'Ubah Lab Tempat' : 'Tambah Lab Tempat';
 
   if (isEditing && loading) {
     return (
       <DetailScreen title={screenTitle}>
         <View style={styles.fallback}>
-          <LoadingState label="Memuat data laboratorium…" />
+          <LoadingState label="Memuat data lab tempat…" />
         </View>
       </DetailScreen>
     );
@@ -112,9 +96,9 @@ export default function AslabLabFormScreen() {
       <DetailScreen title={screenTitle}>
         <View style={styles.fallback}>
           <EmptyState
-            title="Laboratorium tidak ditemukan"
-            description="Data laboratorium yang ingin Anda ubah tidak tersedia atau sudah dihapus."
-            actionLabel="Kembali ke Kelola Lab"
+            title="Lab tempat tidak ditemukan"
+            description="Data lab tempat yang ingin Anda ubah tidak tersedia atau sudah dihapus."
+            actionLabel="Kembali ke Kelola"
             onAction={() => router.replace('/aslab/labs')}
           />
         </View>
@@ -123,14 +107,11 @@ export default function AslabLabFormScreen() {
   }
 
   const { errors } = validateLaboratoryInput({
-    courseName,
     nama,
     gedung,
     latitude,
     longitude,
     radius_meter: radiusMeter,
-    grace_period_minutes: gracePeriodMinutes,
-    late_fine_amount: lateFineAmount,
   });
   const isValid = Object.keys(errors).length === 0;
 
@@ -182,14 +163,11 @@ export default function AslabLabFormScreen() {
 
     if (!isValid) {
       setTouched({
-        courseName: true,
         nama: true,
         gedung: true,
         latitude: true,
         longitude: true,
         radius_meter: true,
-        grace_period_minutes: true,
-        late_fine_amount: true,
       });
       return;
     }
@@ -200,29 +178,26 @@ export default function AslabLabFormScreen() {
 
     try {
       const payload = {
-        courseName,
         nama,
         gedung,
         latitude,
         longitude,
         radius_meter: radiusMeter,
-        grace_period_minutes: gracePeriodMinutes,
-        late_fine_amount: lateFineAmount,
       };
       if (isEditing && labId) {
         await updateLaboratory(labId, payload, {
           existing: lab ?? undefined,
           managedByAslabId: profile?.uid,
         });
-        showToast('Laboratorium berhasil diperbarui', 'success');
+        showToast('Lab tempat berhasil diperbarui', 'success');
       } else {
         await createLaboratory(payload, { managedByAslabId: profile?.uid });
-        showToast('Laboratorium berhasil ditambahkan', 'success');
+        showToast('Lab tempat berhasil ditambahkan', 'success');
       }
       router.back();
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : 'Gagal menyimpan data laboratorium.'
+        err instanceof Error ? err.message : 'Gagal menyimpan data lab tempat.'
       );
     } finally {
       savingRef.current = false;
@@ -232,13 +207,6 @@ export default function AslabLabFormScreen() {
 
   const coordKeyboardType =
     Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
-  const parsedFinePreview = parseIntegerInput(lateFineAmount);
-  const fineHelper =
-    parsedFinePreview !== null
-      ? parsedFinePreview === 0
-        ? 'Nominal 0 = tidak ada denda keterlambatan.'
-        : `Denda tetap per keterlambatan: ${formatRupiah(parsedFinePreview)}.`
-      : 'Masukkan bilangan bulat >= 0 (Rupiah).';
 
   return (
     <DetailScreen title={screenTitle}>
@@ -253,31 +221,18 @@ export default function AslabLabFormScreen() {
             <View style={styles.headerBlock}>
               <Text style={[styles.heading, { color: theme.textPrimary }]}>
                 {isEditing
-                  ? 'Perbarui Informasi & Kebijakan Lab'
-                  : 'Data & Kebijakan Laboratorium'}
+                  ? 'Perbarui Lokasi & Radius Lab Tempat'
+                  : 'Data Lokasi & Radius Lab Tempat'}
               </Text>
               <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-                Atur mata kuliah, lokasi peta, jarak jangkauan presensi, batas toleransi
-                terlambat, dan nominal denda.
+                Lab tempat digunakan sebagai titik peta (Maps), pilihan ruang sesi, dan
+                validasi jangkauan GPS presensi.
               </Text>
             </View>
 
             <View style={styles.fields}>
               <AppTextField
-                label="Mata kuliah"
-                placeholder="Contoh: Pemrograman Perangkat Keras"
-                value={courseName}
-                onChangeText={setCourseName}
-                onBlur={() => markTouched('courseName')}
-                error={touched.courseName ? errors.courseName : undefined}
-                helper="Wajib diisi, maksimal 100 karakter."
-                maxLength={100}
-                required
-                editable={!submitting}
-              />
-
-              <AppTextField
-                label="Nama laboratorium"
+                label="Nama lab tempat"
                 placeholder="Contoh: Laboratorium Basis Data"
                 value={nama}
                 onChangeText={setNama}
@@ -350,40 +305,6 @@ export default function AslabLabFormScreen() {
                 required
                 editable={!submitting}
               />
-
-              <AppTextField
-                label="Batas toleransi terlambat (menit)"
-                placeholder="Contoh: 15"
-                value={gracePeriodMinutes}
-                onChangeText={setGracePeriodMinutes}
-                onBlur={() => markTouched('grace_period_minutes')}
-                error={
-                  touched.grace_period_minutes
-                    ? errors.grace_period_minutes
-                    : undefined
-                }
-                helper={`Bilangan bulat ${LABORATORY_GRACE_PERIOD_MIN}–${LABORATORY_GRACE_PERIOD_MAX} menit (default 15).`}
-                keyboardType="number-pad"
-                autoCorrect={false}
-                required
-                editable={!submitting}
-              />
-
-              <AppTextField
-                label="Nominal denda keterlambatan (Rp)"
-                placeholder="Contoh: 5000"
-                value={lateFineAmount}
-                onChangeText={setLateFineAmount}
-                onBlur={() => markTouched('late_fine_amount')}
-                error={
-                  touched.late_fine_amount ? errors.late_fine_amount : undefined
-                }
-                helper={fineHelper}
-                keyboardType="number-pad"
-                autoCorrect={false}
-                required
-                editable={!submitting}
-              />
             </View>
 
             {formError ? (
@@ -399,7 +320,7 @@ export default function AslabLabFormScreen() {
           <View style={[styles.footer, { borderTopColor: theme.border }]}>
             <View style={styles.footerContent}>
               <AppButton
-                label={isEditing ? 'Simpan perubahan' : 'Simpan laboratorium'}
+                label={isEditing ? 'Simpan perubahan' : 'Simpan lab tempat'}
                 onPress={handleSubmit}
                 disabled={!isValid || submitting}
                 loading={submitting}
@@ -415,20 +336,6 @@ export default function AslabLabFormScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   fallback: { flex: 1, justifyContent: 'center', padding: Spacing.three },
-  sheet: {
-    flex: 1,
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    overflow: 'hidden',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginTop: Spacing.two,
-  },
   content: {
     padding: Spacing.three,
     paddingBottom: Spacing.four,

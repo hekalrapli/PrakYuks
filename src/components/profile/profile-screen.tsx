@@ -10,7 +10,9 @@ import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useLaboratories } from '@/hooks/use-laboratories';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
+import { useAllPracticums } from '@/hooks/use-practicums';
 import { useTheme } from '@/hooks/use-theme';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { UserRole } from '@/types/attendance';
 
@@ -152,7 +154,7 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
             const canManagePracticum =
               isAsisten &&
               profile?.role === 'asisten' &&
-              practicum.assistantId === profile.uid;
+              isAssistantOfPracticum(practicum, profile.uid);
 
             const rowContent = (
               <>
@@ -279,21 +281,25 @@ export function ProfileScreen({ role }: ProfileScreenProps) {
 function AslabSummaryCard() {
   const router = useRouter();
   const theme = useTheme();
-  const { labs, loading } = useLaboratories();
+  const { labs, loading: labsLoading } = useLaboratories();
+  const { practicums, loading: practicumsLoading } = useAllPracticums();
 
   const stats = useMemo(() => {
     const uniqueStudents = new Set<string>();
     const uniqueAssistants = new Set<string>();
-    labs.forEach((lab) => {
-      lab.studentIds.forEach((uid) => uniqueStudents.add(uid));
-      lab.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
+    practicums.forEach((prac) => {
+      prac.studentIds.forEach((uid) => uniqueStudents.add(uid));
+      prac.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
     });
     return {
-      labCount: labs.length,
+      practicumCount: practicums.length,
+      placeCount: labs.length,
       studentCount: uniqueStudents.size,
       assistantCount: uniqueAssistants.size,
     };
-  }, [labs]);
+  }, [practicums, labs.length]);
+
+  const loading = labsLoading || practicumsLoading;
 
   return (
     <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
@@ -309,10 +315,19 @@ function AslabSummaryCard() {
           <View style={[styles.aslabStatStrip, { backgroundColor: theme.surfaceSubtle }]}>
             <View style={styles.aslabStatItem}>
               <Text style={[styles.aslabStatValue, { color: theme.textPrimary }]}>
-                {stats.labCount}
+                {stats.practicumCount}
               </Text>
               <Text style={[styles.aslabStatLabel, { color: theme.textSecondary }]}>
-                Lab
+                Praktikum
+              </Text>
+            </View>
+            <View style={[styles.aslabStatDivider, { backgroundColor: theme.border }]} />
+            <View style={styles.aslabStatItem}>
+              <Text style={[styles.aslabStatValue, { color: theme.textPrimary }]}>
+                {stats.placeCount}
+              </Text>
+              <Text style={[styles.aslabStatLabel, { color: theme.textSecondary }]}>
+                Tempat
               </Text>
             </View>
             <View style={[styles.aslabStatDivider, { backgroundColor: theme.border }]} />

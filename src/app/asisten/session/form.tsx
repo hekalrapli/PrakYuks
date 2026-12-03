@@ -38,6 +38,7 @@ import {
 } from '@/lib/session-date';
 import {
   createSession,
+  isAssistantOfPracticum,
   updateSession,
   validateSessionInput,
   type SessionInput,
@@ -144,14 +145,35 @@ export default function SessionFormScreen() {
     }
   }, [isEditing, detail.session]);
 
+  const activePracticum = useMemo(
+    () => feed.practicums.find((item) => item.id === activePracticumId) ?? null,
+    [feed.practicums, activePracticumId]
+  );
+
+  const prefilledLab = useMemo(() => {
+    if (isEditing || locationMode !== 'none' || !activePracticum?.labId) {
+      return null;
+    }
+    return labsFeed.labs.find((item) => item.id === activePracticum.labId) ?? null;
+  }, [isEditing, locationMode, activePracticum, labsFeed.labs]);
+
+  const effectiveLocationMode: SessionLocationMode = prefilledLab
+    ? 'lab'
+    : locationMode;
+  const effectiveLabId = prefilledLab ? prefilledLab.id : labId;
+  const effectiveRoom = prefilledLab ? prefilledLab.nama.slice(0, 60) : room;
+
   const selectedLab = useMemo(
-    () => (labId ? labsFeed.labs.find((item) => item.id === labId) ?? null : null),
-    [labId, labsFeed.labs]
+    () =>
+      effectiveLabId
+        ? labsFeed.labs.find((item) => item.id === effectiveLabId) ?? null
+        : null,
+    [effectiveLabId, labsFeed.labs]
   );
 
   const hasDanglingLab =
-    locationMode === 'lab' &&
-    Boolean(labId) &&
+    effectiveLocationMode === 'lab' &&
+    Boolean(effectiveLabId) &&
     !labsFeed.loading &&
     !labsFeed.error &&
     selectedLab === null;
@@ -240,7 +262,7 @@ export default function SessionFormScreen() {
     );
   }
 
-  if (isEditing && detail.practicum && detail.practicum.assistantId !== profile?.uid) {
+  if (isEditing && detail.practicum && !isAssistantOfPracticum(detail.practicum, profile?.uid)) {
     return <Redirect href="/asisten" />;
   }
 
@@ -278,7 +300,7 @@ export default function SessionFormScreen() {
     ? detail.practicum
     : feed.practicums.find((item) => item.id === activePracticumId);
 
-  if (selectedPracticum && selectedPracticum.assistantId !== profile?.uid) {
+  if (selectedPracticum && !isAssistantOfPracticum(selectedPracticum, profile?.uid)) {
     return <Redirect href="/asisten" />;
   }
 
@@ -286,8 +308,8 @@ export default function SessionFormScreen() {
     date,
     startTime,
     endTime,
-    room,
-    lab_id: labId || undefined,
+    room: effectiveRoom,
+    lab_id: effectiveLabId || undefined,
   });
   const practicumError =
     !isEditing && touched.practicum && !activePracticumId
@@ -295,7 +317,7 @@ export default function SessionFormScreen() {
       : undefined;
   const isValid =
     Boolean(activePracticumId) &&
-    locationMode !== 'none' &&
+    effectiveLocationMode !== 'none' &&
     Object.keys(errors).length === 0;
 
   const markTouched = (field: FieldKey) => {
@@ -341,7 +363,7 @@ export default function SessionFormScreen() {
   };
 
   const handleSelectCustomLocation = () => {
-    const switchingFromLab = locationMode === 'lab';
+    const switchingFromLab = effectiveLocationMode === 'lab';
     setLocationMode('custom');
     setLabId('');
     if (switchingFromLab) {
@@ -374,7 +396,9 @@ export default function SessionFormScreen() {
 
     try {
       const resolvedLabId =
-        locationMode === 'lab' && !hasDanglingLab ? labId : undefined;
+        effectiveLocationMode === 'lab' && !hasDanglingLab
+          ? effectiveLabId
+          : undefined;
       const practicumName = formatPracticumLabel(selectedPracticum) || undefined;
       const saveOptions = {
         onPhaseChange: setSubmitPhase,
@@ -389,7 +413,7 @@ export default function SessionFormScreen() {
             date,
             startTime,
             endTime,
-            room,
+            room: effectiveRoom,
             lab_id: resolvedLabId,
             practicumName,
           },
@@ -404,7 +428,7 @@ export default function SessionFormScreen() {
             date,
             startTime,
             endTime,
-            room,
+            room: effectiveRoom,
             lab_id: resolvedLabId,
             practicumName,
           },
@@ -433,16 +457,16 @@ export default function SessionFormScreen() {
   const locationError = touched.room ? errors.room : undefined;
 
   const locationDisplayTitle =
-    locationMode === 'lab'
-      ? (selectedLab?.nama ?? (room || 'Memuat laboratorium…'))
-      : locationMode === 'custom'
+    effectiveLocationMode === 'lab'
+      ? (selectedLab?.nama ?? (effectiveRoom || 'Memuat laboratorium…'))
+      : effectiveLocationMode === 'custom'
         ? 'Lokasi / ruang lain (ketik manual)'
         : '';
 
   const locationDisplaySub =
-    locationMode === 'lab' && selectedLab
+    effectiveLocationMode === 'lab' && selectedLab
       ? `${selectedLab.gedung ? `${selectedLab.gedung} · ` : ''}Radius ${selectedLab.radius_meter} m`
-      : locationMode === 'custom'
+      : effectiveLocationMode === 'custom'
         ? 'Isi nama ruang pengganti di bawah'
         : undefined;
 
@@ -768,9 +792,9 @@ export default function SessionFormScreen() {
                     {
                       backgroundColor: theme.surface,
                       borderColor:
-                        locationError && locationMode !== 'custom'
+                        locationError && effectiveLocationMode !== 'custom'
                           ? theme.error
-                          : locationMode !== 'none'
+                          : effectiveLocationMode !== 'none'
                             ? theme.borderStrong
                             : theme.border,
                       opacity: pressed ? 0.85 : 1,
@@ -778,7 +802,7 @@ export default function SessionFormScreen() {
                   ]}>
                   <SymbolView
                     name={
-                      locationMode === 'custom'
+                      effectiveLocationMode === 'custom'
                         ? { ios: 'pencil', android: 'edit', web: 'edit' }
                         : {
                             ios: 'mappin.and.ellipse',
@@ -788,7 +812,9 @@ export default function SessionFormScreen() {
                     }
                     size={19}
                     tintColor={
-                      locationMode !== 'none' ? theme.primary : theme.textTertiary
+                      effectiveLocationMode !== 'none'
+                        ? theme.primary
+                        : theme.textTertiary
                     }
                   />
                   <View style={styles.selectorTextGroup}>
@@ -828,7 +854,7 @@ export default function SessionFormScreen() {
                   />
                 </Pressable>
 
-                {locationMode !== 'custom' ? (
+                {effectiveLocationMode !== 'custom' ? (
                   locationError ? (
                     <Text style={[styles.fieldError, { color: theme.error }]}>
                       {locationError}
@@ -843,7 +869,7 @@ export default function SessionFormScreen() {
                 ) : null}
               </View>
 
-              {locationMode === 'custom' ? (
+              {effectiveLocationMode === 'custom' ? (
                 <AppTextField
                   label="Nama ruang / lokasi pengganti"
                   placeholder="Contoh: Ruang Kuliah 302, Gedung B"
@@ -907,8 +933,8 @@ export default function SessionFormScreen() {
         loading={labsFeed.loading}
         error={labsFeed.error}
         onRetry={labsFeed.retry}
-        selectedMode={locationMode}
-        selectedLabId={labId}
+        selectedMode={effectiveLocationMode}
+        selectedLabId={effectiveLabId}
         onSelectLab={handleSelectLab}
         onSelectCustom={handleSelectCustomLocation}
         onClose={() => setLocationModalOpen(false)}
