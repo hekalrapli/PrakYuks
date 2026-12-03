@@ -26,6 +26,7 @@ import {
   getEffectiveSessionStatus,
   parseSessionDate,
 } from '@/lib/session-date';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import type { Practicum, Session } from '@/types/attendance';
 
@@ -114,7 +115,7 @@ export default function AsistenScheduleScreen() {
   const isAsisten = profile?.role === 'asisten';
   const ownedPracticums =
     isAsisten && profile?.uid
-      ? practicums.filter((item) => item.assistantId === profile.uid)
+      ? practicums.filter((item) => isAssistantOfPracticum(item, profile.uid))
       : [];
 
   if (loading) {

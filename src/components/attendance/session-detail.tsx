@@ -23,6 +23,7 @@ import {
   closeSession,
   deleteSessionCascade,
   getSessionAttendanceCount,
+  isAssistantOfPracticum,
   openSession,
 } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
@@ -57,7 +58,7 @@ export function SessionDetail({
   const { showToast } = useToast();
 
   const isAsisten = role === 'asisten';
-  const canManage = isAsisten && profile?.uid === practicum.assistantId;
+  const canManage = isAsisten && isAssistantOfPracticum(practicum, profile?.uid);
   const assistantName = practicum.assistantName ?? (isAsisten ? profile?.name : undefined);
   const effectiveStatus = getEffectiveSessionStatus(session);
   const wasAutoClosed =

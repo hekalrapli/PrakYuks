@@ -20,9 +20,10 @@ import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/segmented-control';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
-import { useLaboratories } from '@/hooks/use-laboratories';
+import { useAllPracticums } from '@/hooks/use-practicums';
 import { useTheme } from '@/hooks/use-theme';
-import { addLabMember, searchUsersByRoleForLab } from '@/services/labService';
+import { searchUsersByRoleForLab } from '@/services/labService';
+import { addPracticumMember } from '@/services/practicumService';
 import type { BulkMemberRowData, BulkParseResult } from '@/types/attendance';
 import type { UserProfile } from '@/types/auth';
 
@@ -42,7 +43,7 @@ const COPY = {
     searchPlaceholder: 'Contoh: 2211102034 atau nabila@contoh.com',
     searchBtn: 'Cari praktikan',
     notFound: 'Tidak ditemukan akun praktikan dengan NIM atau email tersebut.',
-    addedToast: 'ditambahkan ke laboratorium',
+    addedToast: 'ditambahkan ke lab praktikum',
   },
   asprak: {
     title: 'Tambah Asprak ke Lab',
@@ -53,7 +54,7 @@ const COPY = {
     searchPlaceholder: 'Contoh: 2211101008 atau raka@contoh.com',
     searchBtn: 'Cari asprak',
     notFound: 'Tidak ditemukan akun asisten (asprak) dengan NIP atau email tersebut.',
-    addedToast: 'ditugaskan ke laboratorium',
+    addedToast: 'ditugaskan ke lab praktikum',
   },
 };
 
@@ -64,13 +65,16 @@ const MODE_OPTIONS: SegmentOption<InsertMode>[] = [
 
 export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
   const router = useRouter();
-  const { labId: initialLabId } = useLocalSearchParams<{ labId?: string }>();
+  const { practicumId: initialPracticumId, labId: legacyLabId } =
+    useLocalSearchParams<{ practicumId?: string; labId?: string }>();
   const theme = useTheme();
   const { showToast } = useToast();
   const copy = COPY[kind];
 
-  const { labs, loading, error, retry } = useLaboratories();
-  const [selectedLabId, setSelectedLabId] = useState(initialLabId ?? '');
+  const { practicums, loading, error, retry } = useAllPracticums();
+  const [selectedPracticumId, setSelectedPracticumId] = useState(
+    initialPracticumId ?? legacyLabId ?? ''
+  );
   const [mode, setMode] = useState<InsertMode>('single');
 
   const [keyword, setKeyword] = useState('');
@@ -83,31 +87,37 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
     useState<BulkParseResult<BulkMemberRowData> | null>(null);
   const busyRef = useRef(false);
 
-  const selectedLab = useMemo(() => {
-    if (labs.length === 0) {
+  const selectedPracticum = useMemo(() => {
+    if (practicums.length === 0) {
       return null;
     }
-    return labs.find((item) => item.id === selectedLabId) ?? labs[0];
-  }, [labs, selectedLabId]);
+    return (
+      practicums.find((item) => item.id === selectedPracticumId) ?? practicums[0]
+    );
+  }, [practicums, selectedPracticumId]);
 
   const existingMemberIds = useMemo(() => {
-    if (!selectedLab) {
+    if (!selectedPracticum) {
       return new Set<string>();
     }
     return new Set(
-      kind === 'praktikan' ? selectedLab.studentIds : selectedLab.assistantIds
+      kind === 'praktikan'
+        ? selectedPracticum.studentIds
+        : selectedPracticum.assistantIds
     );
-  }, [kind, selectedLab]);
+  }, [kind, selectedPracticum]);
 
-  const handleSelectLab = (labId: string) => {
-    setSelectedLabId(labId);
+  const handleSelectPracticum = (id: string) => {
+    setSelectedPracticumId(id);
     setParseResult(null);
   };
 
   const handleSearch = async () => {
     const trimmed = keyword.trim();
     if (!trimmed) {
-      setSearchError(`Masukkan ${copy.idLabel} atau email ${copy.roleLabel.toLowerCase()}.`);
+      setSearchError(
+        `Masukkan ${copy.idLabel} atau email ${copy.roleLabel.toLowerCase()}.`
+      );
       return;
     }
 
@@ -119,7 +129,9 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
       setResults(found);
     } catch (err) {
       setSearchError(
-        err instanceof Error ? err.message : `Gagal mencari akun ${copy.roleLabel.toLowerCase()}.`
+        err instanceof Error
+          ? err.message
+          : `Gagal mencari akun ${copy.roleLabel.toLowerCase()}.`
       );
       setResults([]);
     } finally {
@@ -128,19 +140,22 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
   };
 
   const handleAddMember = async (candidate: UserProfile) => {
-    if (!selectedLab || busyRef.current) {
+    if (!selectedPracticum || busyRef.current) {
       return;
     }
 
     if (existingMemberIds.has(candidate.uid)) {
-      showToast(`${copy.roleLabel} ini sudah terdaftar di laboratorium tujuan.`, 'error');
+      showToast(
+        `${copy.roleLabel} ini sudah terdaftar di lab praktikum tujuan.`,
+        'error'
+      );
       return;
     }
 
     busyRef.current = true;
     setAddingUid(candidate.uid);
     try {
-      await addLabMember(selectedLab.id, kind, candidate.uid);
+      await addPracticumMember(selectedPracticum.id, kind, candidate);
       showToast(`${candidate.name} ${copy.addedToast}`, 'success');
     } catch (err) {
       showToast(
@@ -159,7 +174,7 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
     return (
       <DetailScreen title={copy.title}>
         <View style={styles.fallback}>
-          <LoadingState label="Memuat daftar laboratorium…" />
+          <LoadingState label="Memuat daftar lab praktikum…" />
         </View>
       </DetailScreen>
     );
@@ -175,22 +190,24 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
     );
   }
 
-  if (!selectedLab) {
+  if (!selectedPracticum) {
     return (
       <DetailScreen title={copy.title}>
         <View style={styles.fallback}>
           <EmptyState
-            title="Belum ada laboratorium"
-            description="Buat laboratorium terlebih dahulu sebelum memasukkan anggota."
-            actionLabel="Tambah laboratorium"
-            onAction={() => router.replace('/aslab/labs/form')}
+            title="Belum ada lab praktikum"
+            description="Buat lab praktikum terlebih dahulu sebelum memasukkan anggota."
+            actionLabel="Tambah lab praktikum"
+            onAction={() => router.replace('/aslab/practicums/form')}
           />
         </View>
       </DetailScreen>
     );
   }
 
-  const missingCourse = !selectedLab.courseName.trim();
+  const targetDisplayName = selectedPracticum.className
+    ? `${selectedPracticum.name} (${selectedPracticum.className})`
+    : selectedPracticum.name;
 
   return (
     <DetailScreen title={copy.title}>
@@ -204,26 +221,26 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
             keyboardShouldPersistTaps="handled">
             <View style={[styles.card, Shadow.soft, { backgroundColor: theme.surface }]}>
               <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                Pilih Laboratorium Tujuan
+                Pilih Lab Praktikum Tujuan
               </Text>
               <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                Pilih tepat satu laboratorium tempat {copy.roleLabel.toLowerCase()} akan
+                Pilih tepat satu lab praktikum tempat {copy.roleLabel.toLowerCase()} akan
                 dimasukkan.
               </Text>
 
               <View style={styles.labList}>
-                {labs.map((lab) => {
-                  const selected = lab.id === selectedLab.id;
+                {practicums.map((prac) => {
+                  const selected = prac.id === selectedPracticum.id;
                   const memberCount =
                     kind === 'praktikan'
-                      ? lab.studentIds.length
-                      : lab.assistantIds.length;
+                      ? prac.studentIds.length
+                      : prac.assistantIds.length;
                   return (
                     <Pressable
-                      key={lab.id}
+                      key={prac.id}
                       accessibilityRole="radio"
                       accessibilityState={{ selected }}
-                      onPress={() => handleSelectLab(lab.id)}
+                      onPress={() => handleSelectPracticum(prac.id)}
                       style={[
                         styles.labOption,
                         {
@@ -237,7 +254,7 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
                         <Text
                           numberOfLines={1}
                           style={[styles.labOptionTitle, { color: theme.textPrimary }]}>
-                          {lab.nama}
+                          {prac.name}
                         </Text>
                         <Text
                           style={[styles.labOptionCount, { color: theme.textSecondary }]}>
@@ -247,23 +264,13 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
                       <Text
                         numberOfLines={1}
                         style={[styles.meta, { color: theme.textSecondary }]}>
-                        {lab.courseName.trim() || 'Mata kuliah belum diatur'}
-                        {lab.gedung ? ` · ${lab.gedung}` : ''}
+                        {prac.courseName.trim() || 'Mata kuliah belum diatur'}
+                        {prac.className ? ` · Kelas ${prac.className}` : ''}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
-
-              {missingCourse ? (
-                <View
-                  style={[styles.warningBox, { backgroundColor: theme.warningSoft }]}>
-                  <Text style={[styles.warningText, { color: theme.warning }]}>
-                    Mata kuliah laboratorium ini belum diisi. Lengkapi terlebih dahulu di
-                    menu Ubah laboratorium sebelum menyimpan anggota.
-                  </Text>
-                </View>
-              ) : null}
             </View>
 
             <SegmentedControl<InsertMode>
@@ -278,7 +285,7 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
                   Tambah Satu {copy.roleLabel}
                 </Text>
                 <Text style={[styles.meta, { color: theme.textSecondary }]}>
-                  Tujuan: {selectedLab.nama} ({existingMemberIds.size}{' '}
+                  Tujuan: {targetDisplayName} ({existingMemberIds.size}{' '}
                   {copy.roleLabel.toLowerCase()} terdaftar)
                 </Text>
 
@@ -335,10 +342,10 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
                               label={
                                 alreadyJoined
                                   ? 'Sudah terdaftar'
-                                  : `Tambahkan ke ${selectedLab.nama}`
+                                  : `Tambahkan ke ${selectedPracticum.name}`
                               }
                               variant={alreadyJoined ? 'secondary' : 'primary'}
-                              disabled={alreadyJoined || Boolean(addingUid) || missingCourse}
+                              disabled={alreadyJoined || Boolean(addingUid)}
                               loading={isAdding}
                               onPress={() => handleAddMember(candidate)}
                             />
@@ -352,16 +359,12 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
             ) : (
               <BulkCsvPanel
                 kind={kind}
-                contextReady={Boolean(selectedLab) && !missingCourse}
-                contextLabel={`Laboratorium tujuan: ${selectedLab.nama}`}
-                contextBlockedHint={
-                  missingCourse
-                    ? 'Lengkapi mata kuliah laboratorium tujuan sebelum menambahkan daftar anggota.'
-                    : 'Pilih laboratorium tujuan terlebih dahulu.'
-                }
+                contextReady={Boolean(selectedPracticum)}
+                contextLabel={`Lab praktikum tujuan: ${targetDisplayName}`}
+                contextBlockedHint="Pilih lab praktikum tujuan terlebih dahulu."
                 parseResult={parseResult}
                 onParsed={setParseResult}
-                targetLab={selectedLab}
+                targetPracticum={selectedPracticum}
               />
             )}
           </ScrollView>
@@ -374,20 +377,6 @@ export function BulkMemberInsertView({ kind }: BulkMemberInsertViewProps) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   fallback: { flex: 1, justifyContent: 'center', padding: Spacing.three },
-  sheet: {
-    flex: 1,
-    marginTop: -Spacing.four,
-    borderTopLeftRadius: Radius.sheet,
-    borderTopRightRadius: Radius.sheet,
-    overflow: 'hidden',
-  },
-  handle: {
-    alignSelf: 'center',
-    width: 44,
-    height: 4,
-    borderRadius: Radius.full,
-    marginTop: Spacing.two,
-  },
   content: {
     padding: Spacing.three,
     paddingBottom: Spacing.five,
@@ -419,11 +408,6 @@ const styles = StyleSheet.create({
   },
   labOptionTitle: { ...Typography.bodyStrong, flex: 1, minWidth: 0 },
   labOptionCount: { ...Typography.caption },
-  warningBox: {
-    borderRadius: Radius.md,
-    padding: Spacing.two,
-  },
-  warningText: { ...Typography.caption, fontWeight: '600' },
   resultList: { gap: Spacing.two, marginTop: Spacing.one },
   resultCard: {
     borderRadius: Radius.lg,

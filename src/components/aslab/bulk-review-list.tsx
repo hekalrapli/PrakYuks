@@ -53,10 +53,7 @@ function createEmptyDraft<K extends BulkInsertKind>(kind: K): BulkRowForKind<K> 
   if (kind === 'labs') {
     const emptyLab: BulkLabRowData = {
       nama: '',
-      gedung: '',
-      latitude: '',
-      longitude: '',
-      radius_meter: '50',
+      kelas: '',
       grace_period_minutes: '15',
       late_fine_amount: '0',
     };
@@ -134,23 +131,13 @@ const BulkReviewCardInner = <K extends BulkInsertKind>({
               styles.rowTitle,
               { color: data.nama ? theme.textPrimary : theme.error },
             ]}>
-            {data.nama || '(Nama lab kosong)'}
+            {data.nama || '(Nama lab praktikum kosong)'}
           </Text>
           <View style={styles.fieldGrid}>
-            <FieldBadge label="Gedung" value={data.gedung || '—'} />
             <FieldBadge
-              label="Lat / Lng"
-              value={
-                data.latitude && data.longitude
-                  ? `${data.latitude}, ${data.longitude}`
-                  : 'Belum lengkap'
-              }
-              missing={!data.latitude || !data.longitude}
-            />
-            <FieldBadge
-              label="Radius"
-              value={data.radius_meter ? `${data.radius_meter} m` : 'Kosong'}
-              missing={!data.radius_meter}
+              label="Kelas"
+              value={data.kelas || 'Kosong'}
+              missing={!data.kelas}
             />
             <FieldBadge
               label="Toleransi"
@@ -705,8 +692,6 @@ function BulkRowEditModal<K extends BulkInsertKind>({
     [kind, memberDraft]
   );
 
-  const coordKeyboardType =
-    Platform.OS === 'ios' ? 'numbers-and-punctuation' : 'numeric';
   const title =
     target.mode === 'edit'
       ? `Ubah Data Baris #${target.row.rowNumber}`
@@ -716,10 +701,7 @@ function BulkRowEditModal<K extends BulkInsertKind>({
     if (kind === 'labs') {
       onSave({
         nama: labDraft.nama.trim(),
-        gedung: labDraft.gedung.trim(),
-        latitude: labDraft.latitude.trim(),
-        longitude: labDraft.longitude.trim(),
-        radius_meter: labDraft.radius_meter.trim(),
+        kelas: labDraft.kelas.trim(),
         grace_period_minutes: labDraft.grace_period_minutes.trim(),
         late_fine_amount: labDraft.late_fine_amount.trim(),
       } as BulkRowForKind<K>);
@@ -768,7 +750,7 @@ function BulkRowEditModal<K extends BulkInsertKind>({
             {kind === 'labs' ? (
               <>
                 <AppTextField
-                  label="Nama laboratorium"
+                  label="Nama lab praktikum"
                   value={labDraft.nama}
                   onChangeText={(val) => setLabDraft((c) => ({ ...c, nama: val }))}
                   error={labErrors.nama}
@@ -776,43 +758,11 @@ function BulkRowEditModal<K extends BulkInsertKind>({
                   required
                 />
                 <AppTextField
-                  label="Gedung / lokasi"
-                  value={labDraft.gedung}
-                  onChangeText={(val) => setLabDraft((c) => ({ ...c, gedung: val }))}
-                  error={labErrors.gedung}
-                  maxLength={100}
-                />
-                <AppTextField
-                  label="Latitude"
-                  value={labDraft.latitude}
-                  onChangeText={(val) =>
-                    setLabDraft((c) => ({ ...c, latitude: val }))
-                  }
-                  error={labErrors.latitude}
-                  keyboardType={coordKeyboardType}
-                  autoCorrect={false}
-                  required
-                />
-                <AppTextField
-                  label="Longitude"
-                  value={labDraft.longitude}
-                  onChangeText={(val) =>
-                    setLabDraft((c) => ({ ...c, longitude: val }))
-                  }
-                  error={labErrors.longitude}
-                  keyboardType={coordKeyboardType}
-                  autoCorrect={false}
-                  required
-                />
-                <AppTextField
-                  label="Radius presensi (meter)"
-                  value={labDraft.radius_meter}
-                  onChangeText={(val) =>
-                    setLabDraft((c) => ({ ...c, radius_meter: val }))
-                  }
-                  error={labErrors.radius_meter}
-                  keyboardType={coordKeyboardType}
-                  autoCorrect={false}
+                  label="Kelas / kelompok"
+                  value={labDraft.kelas}
+                  onChangeText={(val) => setLabDraft((c) => ({ ...c, kelas: val }))}
+                  error={labErrors.kelas}
+                  maxLength={30}
                   required
                 />
                 <AppTextField

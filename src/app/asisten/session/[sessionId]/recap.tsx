@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorState, LoadingState } from '@/components/ui/screen-state';
 import { Spacing } from '@/constants/theme';
 import { useSessionDetail } from '@/hooks/use-session-detail';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 
 export default function AsistenRecapScreen() {
@@ -64,7 +65,7 @@ export default function AsistenRecapScreen() {
   }
 
   // Authorisasi: hanya asisten pengampu yang dapat melihat rekap.
-  if (practicum.assistantId !== profile?.uid) {
+  if (!isAssistantOfPracticum(practicum, profile?.uid)) {
     return <Redirect href="/asisten" />;
   }
 

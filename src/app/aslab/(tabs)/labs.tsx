@@ -20,14 +20,22 @@ import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SurfaceGradient } from '@/components/ui/orange-gradient';
 import { ErrorState } from '@/components/ui/screen-state';
+import {
+  SegmentedControl,
+  type SegmentOption,
+} from '@/components/ui/segmented-control';
 import { SkeletonCardList } from '@/components/ui/skeleton';
 import { TabScreen } from '@/components/ui/tab-screen';
 import { useToast } from '@/components/ui/toast-provider';
 import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { useLaboratories } from '@/hooks/use-laboratories';
+import { useAllPracticums } from '@/hooks/use-practicums';
 import { useTheme } from '@/hooks/use-theme';
 import { deleteLaboratory, formatRupiah } from '@/services/labService';
-import type { Laboratory } from '@/types/attendance';
+import { deletePracticumAslab } from '@/services/practicumService';
+import type { Laboratory, Practicum } from '@/types/attendance';
+
+type ManageTab = 'practicums' | 'places';
 
 export default function AslabKelolaScreen() {
   const router = useRouter();
@@ -35,78 +43,127 @@ export default function AslabKelolaScreen() {
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
 
-  const { labs, loading, refreshing, error, retry, refresh } = useLaboratories();
+  const {
+    practicums,
+    loading: practicumsLoading,
+    refreshing: practicumsRefreshing,
+    error: practicumsError,
+    retry: retryPracticums,
+    refresh: refreshPracticums,
+  } = useAllPracticums();
+
+  const {
+    labs: labPlaces,
+    loading: placesLoading,
+    refreshing: placesRefreshing,
+    error: placesError,
+    retry: retryPlaces,
+    refresh: refreshPlaces,
+  } = useLaboratories();
+
+  const [activeTab, setActiveTab] = useState<ManageTab>('practicums');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCourse, setSelectedCourse] = useState<string | null>(null);
   const [courseModalOpen, setCourseModalOpen] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<Laboratory | null>(null);
+
+  const [pendingDeletePracticum, setPendingDeletePracticum] =
+    useState<Practicum | null>(null);
+  const [pendingDeletePlace, setPendingDeletePlace] =
+    useState<Laboratory | null>(null);
   const [deleting, setDeleting] = useState(false);
   const busyRef = useRef(false);
+
+  const labPlaceMap = useMemo(
+    () => new Map(labPlaces.map((item) => [item.id, item])),
+    [labPlaces]
+  );
 
   const summary = useMemo(() => {
     const uniqueStudents = new Set<string>();
     const uniqueAssistants = new Set<string>();
-    labs.forEach((lab) => {
-      lab.studentIds.forEach((uid) => uniqueStudents.add(uid));
-      lab.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
+    practicums.forEach((prac) => {
+      prac.studentIds.forEach((uid) => uniqueStudents.add(uid));
+      prac.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
     });
     return {
-      labCount: labs.length,
+      practicumCount: practicums.length,
+      placeCount: labPlaces.length,
       studentCount: uniqueStudents.size,
       assistantCount: uniqueAssistants.size,
     };
-  }, [labs]);
+  }, [practicums, labPlaces.length]);
+
+  const tabOptions = useMemo<SegmentOption<ManageTab>[]>(
+    () => [
+      { value: 'practicums', label: 'Lab Praktikum', count: practicums.length },
+      { value: 'places', label: 'Lab Tempat', count: labPlaces.length },
+    ],
+    [practicums.length, labPlaces.length]
+  );
 
   const courseOptions = useMemo<CourseFilterOption[]>(() => {
     const counts = new Map<string, number>();
-    labs.forEach((lab) => {
-      const course = lab.courseName.trim();
+    practicums.forEach((prac) => {
+      const course = prac.courseName.trim();
       if (!course) return;
       counts.set(course, (counts.get(course) ?? 0) + 1);
     });
     return Array.from(counts.entries())
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => a.name.localeCompare(b.name, 'id'));
-  }, [labs]);
+  }, [practicums]);
 
   const activeCourse =
     selectedCourse && courseOptions.some((opt) => opt.name === selectedCourse)
       ? selectedCourse
       : null;
 
-  const filteredLabs = useMemo(() => {
+  const filteredPracticums = useMemo(() => {
     const keyword = searchQuery.trim().toLowerCase();
-    return labs.filter((lab) => {
-      if (activeCourse && lab.courseName.trim() !== activeCourse) {
+    return practicums.filter((prac) => {
+      if (activeCourse && prac.courseName.trim() !== activeCourse) {
         return false;
       }
       if (!keyword) {
         return true;
       }
+      const linkedPlace = prac.labId ? labPlaceMap.get(prac.labId) : undefined;
       return (
-        lab.nama.toLowerCase().includes(keyword) ||
-        lab.gedung.toLowerCase().includes(keyword) ||
-        lab.courseName.toLowerCase().includes(keyword)
+        prac.name.toLowerCase().includes(keyword) ||
+        prac.className.toLowerCase().includes(keyword) ||
+        prac.courseName.toLowerCase().includes(keyword) ||
+        (linkedPlace?.nama.toLowerCase().includes(keyword) ?? false)
       );
     });
-  }, [labs, activeCourse, searchQuery]);
+  }, [practicums, activeCourse, searchQuery, labPlaceMap]);
 
-  const hasActiveFilter = Boolean(searchQuery.trim() || activeCourse);
+  const filteredPlaces = useMemo(() => {
+    const keyword = searchQuery.trim().toLowerCase();
+    return labPlaces.filter((place) => {
+      if (!keyword) {
+        return true;
+      }
+      return (
+        place.nama.toLowerCase().includes(keyword) ||
+        place.gedung.toLowerCase().includes(keyword)
+      );
+    });
+  }, [labPlaces, searchQuery]);
 
-  const handleConfirmDelete = async () => {
-    if (!pendingDelete || busyRef.current) {
+  const handleConfirmDeletePracticum = async () => {
+    if (!pendingDeletePracticum || busyRef.current) {
       return;
     }
 
     busyRef.current = true;
     setDeleting(true);
     try {
-      await deleteLaboratory(pendingDelete.id);
-      setPendingDelete(null);
-      showToast('Laboratorium berhasil dihapus', 'success');
+      await deletePracticumAslab(pendingDeletePracticum.id);
+      setPendingDeletePracticum(null);
+      showToast('Lab praktikum berhasil dihapus', 'success');
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : 'Gagal menghapus laboratorium.',
+        err instanceof Error ? err.message : 'Gagal menghapus lab praktikum.',
         'error'
       );
     } finally {
@@ -115,20 +172,58 @@ export default function AslabKelolaScreen() {
     }
   };
 
-  const renderCard = ({ item }: { item: Laboratory }) => {
+  const handleConfirmDeletePlace = async () => {
+    if (!pendingDeletePlace || busyRef.current) {
+      return;
+    }
+
+    busyRef.current = true;
+    setDeleting(true);
+    try {
+      await deleteLaboratory(pendingDeletePlace.id);
+      setPendingDeletePlace(null);
+      showToast('Lab tempat berhasil dihapus', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal menghapus lab tempat.',
+        'error'
+      );
+    } finally {
+      busyRef.current = false;
+      setDeleting(false);
+    }
+  };
+
+  const loading =
+    activeTab === 'practicums' ? practicumsLoading : placesLoading;
+  const error = activeTab === 'practicums' ? practicumsError : placesError;
+  const refreshing = practicumsRefreshing || placesRefreshing;
+
+  const handleRefresh = () => {
+    refreshPracticums();
+    refreshPlaces();
+  };
+
+  const handleRetry = () => {
+    retryPracticums();
+    retryPlaces();
+  };
+
+  const renderPracticumCard = ({ item }: { item: Practicum }) => {
     const courseTrimmed = item.courseName.trim();
     const fineLabel =
-      item.late_fine_amount > 0 ? formatRupiah(item.late_fine_amount) : 'Tanpa denda';
+      item.lateFineAmount > 0 ? formatRupiah(item.lateFineAmount) : 'Tanpa denda';
+    const defaultPlace = item.labId ? labPlaceMap.get(item.labId) : undefined;
 
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Buka detail ${item.nama}`}
+        accessibilityLabel={`Buka detail ${item.name}`}
         disabled={deleting}
         onPress={() =>
           router.push({
-            pathname: '/aslab/labs/[labId]',
-            params: { labId: item.id },
+            pathname: '/aslab/practicums/[practicumId]',
+            params: { practicumId: item.id },
           })
         }
         style={({ pressed }) => [
@@ -158,6 +253,137 @@ export default function AslabKelolaScreen() {
                   { color: courseTrimmed ? theme.primary : theme.warning },
                 ]}>
                 {courseTrimmed || 'Mata kuliah belum diatur'}
+              </Text>
+            </View>
+
+            <Text
+              numberOfLines={2}
+              style={[styles.cardTitle, { color: theme.textPrimary }]}>
+              {item.name}
+            </Text>
+
+            <View style={styles.locationRow}>
+              <SymbolView
+                name={{
+                  ios: 'mappin.and.ellipse',
+                  android: 'location_on',
+                  web: 'location_on',
+                }}
+                size={14}
+                tintColor={theme.textTertiary}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.locationText, { color: theme.textSecondary }]}>
+                Kelas {item.className || '—'}
+                {defaultPlace ? ` · ${defaultPlace.nama}` : ''}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.chevronWrap}>
+            <SymbolView
+              name={{
+                ios: 'chevron.right',
+                android: 'chevron_right',
+                web: 'chevron_right',
+              }}
+              size={18}
+              tintColor={theme.textTertiary}
+            />
+          </View>
+        </View>
+
+        <View style={[styles.policyStrip, { backgroundColor: theme.surfaceSubtle }]}>
+          <PolicyStat label="Kelas" value={item.className || '—'} />
+          <View style={[styles.policyDivider, { backgroundColor: theme.border }]} />
+          <PolicyStat label="Toleransi" value={`${item.gracePeriodMinutes} mnt`} />
+          <View style={[styles.policyDivider, { backgroundColor: theme.border }]} />
+          <PolicyStat label="Denda" value={fineLabel} />
+        </View>
+
+        <View style={[styles.cardFooter, { borderTopColor: theme.border }]}>
+          <Text
+            numberOfLines={1}
+            style={[styles.memberSummary, { color: theme.textSecondary }]}>
+            {item.assistantIds.length} Asprak · {item.studentIds.length} Praktikan
+          </Text>
+
+          <View style={styles.cardActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Ubah ${item.name}`}
+              disabled={deleting}
+              hitSlop={4}
+              onPress={() =>
+                router.push({
+                  pathname: '/aslab/practicums/form',
+                  params: { practicumId: item.id },
+                })
+              }
+              style={({ pressed }) => [
+                styles.miniActionBtn,
+                {
+                  backgroundColor: theme.surfaceSubtle,
+                  borderColor: theme.border,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}>
+              <Text style={[styles.miniActionText, { color: theme.textPrimary }]}>
+                Ubah
+              </Text>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Hapus ${item.name}`}
+              disabled={deleting}
+              hitSlop={4}
+              onPress={() => setPendingDeletePracticum(item)}
+              style={({ pressed }) => [
+                styles.miniActionBtn,
+                {
+                  backgroundColor: theme.errorSoft,
+                  borderColor: theme.errorSoft,
+                  opacity: pressed ? 0.75 : 1,
+                },
+              ]}>
+              <Text style={[styles.miniActionText, { color: theme.error }]}>
+                Hapus
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      </Pressable>
+    );
+  };
+
+  const renderPlaceCard = ({ item }: { item: Laboratory }) => {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Buka detail ${item.nama}`}
+        disabled={deleting}
+        onPress={() =>
+          router.push({
+            pathname: '/aslab/labs/[labId]',
+            params: { labId: item.id },
+          })
+        }
+        style={({ pressed }) => [
+          styles.card,
+          Shadow.soft,
+          {
+            backgroundColor: theme.surface,
+            borderColor: theme.border,
+            opacity: pressed ? 0.92 : 1,
+          },
+        ]}>
+        <View style={styles.cardTopRow}>
+          <View style={styles.cardTitleWrap}>
+            <View style={[styles.coursePill, { backgroundColor: theme.primarySoft }]}>
+              <Text style={[styles.coursePillText, { color: theme.primary }]}>
+                Lab Tempat · Radius {item.radius_meter} m
               </Text>
             </View>
 
@@ -201,18 +427,18 @@ export default function AslabKelolaScreen() {
         </View>
 
         <View style={[styles.policyStrip, { backgroundColor: theme.surfaceSubtle }]}>
+          <PolicyStat label="Latitude" value={item.latitude.toFixed(4)} />
+          <View style={[styles.policyDivider, { backgroundColor: theme.border }]} />
+          <PolicyStat label="Longitude" value={item.longitude.toFixed(4)} />
+          <View style={[styles.policyDivider, { backgroundColor: theme.border }]} />
           <PolicyStat label="Radius" value={`${item.radius_meter} m`} />
-          <View style={[styles.policyDivider, { backgroundColor: theme.border }]} />
-          <PolicyStat label="Toleransi" value={`${item.grace_period_minutes} mnt`} />
-          <View style={[styles.policyDivider, { backgroundColor: theme.border }]} />
-          <PolicyStat label="Denda" value={fineLabel} />
         </View>
 
         <View style={[styles.cardFooter, { borderTopColor: theme.border }]}>
           <Text
             numberOfLines={1}
             style={[styles.memberSummary, { color: theme.textSecondary }]}>
-            {item.assistantIds.length} Asprak · {item.studentIds.length} Praktikan
+            Titik Maps & Geofence
           </Text>
 
           <View style={styles.cardActions}>
@@ -245,7 +471,7 @@ export default function AslabKelolaScreen() {
               accessibilityLabel={`Hapus ${item.nama}`}
               disabled={deleting}
               hitSlop={4}
-              onPress={() => setPendingDelete(item)}
+              onPress={() => setPendingDeletePlace(item)}
               style={({ pressed }) => [
                 styles.miniActionBtn,
                 {
@@ -264,6 +490,364 @@ export default function AslabKelolaScreen() {
     );
   };
 
+  const hasActivePracticumFilter = Boolean(searchQuery.trim() || activeCourse);
+  const hasActivePlaceFilter = Boolean(searchQuery.trim());
+
+  const headerBlock = (
+    <View style={styles.headerBlock}>
+      {/* 1. Ringkasan singkat Lab Praktikum, Lab Tempat, Praktikan, Asprak */}
+      <View
+        style={[
+          styles.summaryCard,
+          Shadow.soft,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}>
+        <SurfaceGradient borderRadius={Radius.card} variant="softCard" />
+        <SummaryItem label="Praktikum" value={summary.practicumCount} />
+        <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
+        <SummaryItem label="Tempat" value={summary.placeCount} />
+        <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
+        <SummaryItem label="Praktikan" value={summary.studentCount} />
+        <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
+        <SummaryItem label="Asprak" value={summary.assistantCount} />
+      </View>
+
+      {/* 2. Switcher Lab Praktikum vs Lab Tempat */}
+      <SegmentedControl<ManageTab>
+        options={tabOptions}
+        value={activeTab}
+        surface="elevated"
+        onChange={(next) => {
+          setActiveTab(next);
+          setSearchQuery('');
+        }}
+      />
+
+      {activeTab === 'practicums' ? (
+        <>
+          {/* 2A. Grid 2x2 Aksi Pengelolaan Lab Praktikum */}
+          <View style={styles.actionSection}>
+            <View style={styles.sectionHeaderRow}>
+              <View style={styles.sectionHeaderText}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Menu Pengelolaan
+                </Text>
+                <Text style={[styles.sectionSubtitle, { color: theme.textSecondary }]}>
+                  Tambah lab praktikum per matkul, atur anggota, atau pindahkan antar lab
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.actionGrid}>
+              <View style={styles.actionRow}>
+                <QuickActionTile
+                  icon={{ ios: 'book.closed', android: 'menu_book', web: 'menu_book' }}
+                  title="Lab per Matkul"
+                  subtitle="Buat lab praktikum"
+                  onPress={() => router.push('/aslab/bulk/labs')}
+                />
+                <QuickActionTile
+                  icon={{
+                    ios: 'person.badge.plus',
+                    android: 'person_add',
+                    web: 'person_add',
+                  }}
+                  title="Praktikan ke Lab"
+                  subtitle="Masukkan peserta"
+                  onPress={() => router.push('/aslab/bulk/praktikan')}
+                />
+              </View>
+              <View style={styles.actionRow}>
+                <QuickActionTile
+                  icon={{ ios: 'person.2', android: 'group', web: 'group' }}
+                  title="Asprak ke Lab"
+                  subtitle="Tugaskan asisten"
+                  onPress={() => router.push('/aslab/bulk/asprak')}
+                />
+                <QuickActionTile
+                  icon={{
+                    ios: 'arrow.left.arrow.right',
+                    android: 'swap_horiz',
+                    web: 'swap_horiz',
+                  }}
+                  title="Pindah Lab"
+                  subtitle={
+                    practicums.length >= 2
+                      ? 'Pindahkan anggota'
+                      : 'Perlu min. 2 lab'
+                  }
+                  disabled={practicums.length < 2}
+                  onPress={() => router.push('/aslab/labs/transfer')}
+                />
+              </View>
+            </View>
+          </View>
+
+          {/* 3A. Header Daftar Lab Praktikum + Tombol Tambah + Search & Filter */}
+          <View style={styles.listHeaderSection}>
+            <View style={styles.listTitleRow}>
+              <View style={styles.listTitleGroup}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Daftar Lab Praktikum
+                </Text>
+                <View
+                  style={[
+                    styles.countBadge,
+                    { backgroundColor: theme.surfaceSubtle },
+                  ]}>
+                  <Text style={[styles.countBadgeText, { color: theme.textSecondary }]}>
+                    {filteredPracticums.length}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tambah lab praktikum baru"
+                onPress={() => router.push('/aslab/practicums/form')}
+                style={({ pressed }) => [
+                  styles.addPillBtn,
+                  {
+                    backgroundColor: pressed
+                      ? theme.primaryPressed
+                      : theme.primary,
+                  },
+                ]}>
+                <SymbolView
+                  name={{ ios: 'plus', android: 'add', web: 'add' }}
+                  size={16}
+                  tintColor={theme.onPrimary}
+                />
+                <Text style={[styles.addPillText, { color: theme.onPrimary }]}>
+                  Tambah
+                </Text>
+              </Pressable>
+            </View>
+
+            {practicums.length > 0 ? (
+              <View style={styles.filterBlock}>
+                <View
+                  style={[
+                    styles.searchBar,
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor: theme.border,
+                    },
+                  ]}>
+                  <SymbolView
+                    name={{
+                      ios: 'magnifyingglass',
+                      android: 'search',
+                      web: 'search',
+                    }}
+                    size={18}
+                    tintColor={theme.textTertiary}
+                  />
+                  <TextInput
+                    accessibilityLabel="Cari lab praktikum"
+                    placeholder="Cari nama lab, kelas, atau matkul…"
+                    placeholderTextColor={theme.textTertiary}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    autoCorrect={false}
+                    returnKeyType="search"
+                    style={[styles.searchInput, { color: theme.textPrimary }]}
+                  />
+                  {searchQuery.length > 0 ? (
+                    <Pressable
+                      accessibilityLabel="Hapus pencarian"
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={() => setSearchQuery('')}
+                      style={styles.clearIconBtn}>
+                      <SymbolView
+                        name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                        size={16}
+                        tintColor={theme.textSecondary}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {courseOptions.length > 0 ? (
+                  <View style={styles.filterChipRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Filter berdasarkan mata kuliah"
+                      onPress={() => setCourseModalOpen(true)}
+                      style={({ pressed }) => [
+                        styles.courseFilterPill,
+                        {
+                          backgroundColor: activeCourse
+                            ? theme.primarySoft
+                            : theme.surface,
+                          borderColor: activeCourse ? theme.primary : theme.border,
+                          opacity: pressed ? 0.8 : 1,
+                        },
+                      ]}>
+                      <SymbolView
+                        name={{
+                          ios: 'book.closed',
+                          android: 'menu_book',
+                          web: 'menu_book',
+                        }}
+                        size={16}
+                        tintColor={
+                          activeCourse ? theme.primary : theme.textSecondary
+                        }
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.courseFilterText,
+                          {
+                            color: activeCourse
+                              ? theme.primary
+                              : theme.textPrimary,
+                          },
+                        ]}>
+                        {activeCourse ?? 'Semua mata kuliah'}
+                      </Text>
+                      <SymbolView
+                        name={{
+                          ios: 'chevron.down',
+                          android: 'keyboard_arrow_down',
+                          web: 'keyboard_arrow_down',
+                        }}
+                        size={16}
+                        tintColor={
+                          activeCourse ? theme.primary : theme.textSecondary
+                        }
+                      />
+                    </Pressable>
+
+                    {activeCourse ? (
+                      <Pressable
+                        accessibilityLabel="Hapus filter mata kuliah"
+                        accessibilityRole="button"
+                        hitSlop={6}
+                        onPress={() => setSelectedCourse(null)}
+                        style={({ pressed }) => [
+                          styles.resetChipBtn,
+                          {
+                            backgroundColor: theme.surfaceSubtle,
+                            borderColor: theme.border,
+                            opacity: pressed ? 0.75 : 1,
+                          },
+                        ]}>
+                        <SymbolView
+                          name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                          size={15}
+                          tintColor={theme.textSecondary}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        </>
+      ) : (
+        <>
+          <View style={[styles.hintBanner, { backgroundColor: theme.surfaceSubtle }]}>
+            <Text style={[styles.hintText, { color: theme.textSecondary }]}>
+              Lab Tempat adalah ruangan fisik beserta titik koordinat peta (Maps) dan
+              radius geofence presensi. Satu ruangan dapat dipakai bersama oleh banyak
+              sesi dari berbagai Lab Praktikum.
+            </Text>
+          </View>
+
+          <View style={styles.listHeaderSection}>
+            <View style={styles.listTitleRow}>
+              <View style={styles.listTitleGroup}>
+                <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
+                  Daftar Lab Tempat
+                </Text>
+                <View
+                  style={[
+                    styles.countBadge,
+                    { backgroundColor: theme.surfaceSubtle },
+                  ]}>
+                  <Text style={[styles.countBadgeText, { color: theme.textSecondary }]}>
+                    {filteredPlaces.length}
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tambah lab tempat baru"
+                onPress={() => router.push('/aslab/labs/form')}
+                style={({ pressed }) => [
+                  styles.addPillBtn,
+                  {
+                    backgroundColor: pressed
+                      ? theme.primaryPressed
+                      : theme.primary,
+                  },
+                ]}>
+                <SymbolView
+                  name={{ ios: 'plus', android: 'add', web: 'add' }}
+                  size={16}
+                  tintColor={theme.onPrimary}
+                />
+                <Text style={[styles.addPillText, { color: theme.onPrimary }]}>
+                  Tambah Tempat
+                </Text>
+              </Pressable>
+            </View>
+
+            {labPlaces.length > 0 ? (
+              <View
+                style={[
+                  styles.searchBar,
+                  {
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                  },
+                ]}>
+                <SymbolView
+                  name={{
+                    ios: 'magnifyingglass',
+                    android: 'search',
+                    web: 'search',
+                  }}
+                  size={18}
+                  tintColor={theme.textTertiary}
+                />
+                <TextInput
+                  accessibilityLabel="Cari lab tempat"
+                  placeholder="Cari nama ruangan atau gedung…"
+                  placeholderTextColor={theme.textTertiary}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  autoCorrect={false}
+                  returnKeyType="search"
+                  style={[styles.searchInput, { color: theme.textPrimary }]}
+                />
+                {searchQuery.length > 0 ? (
+                  <Pressable
+                    accessibilityLabel="Hapus pencarian"
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    onPress={() => setSearchQuery('')}
+                    style={styles.clearIconBtn}>
+                    <SymbolView
+                      name={{ ios: 'xmark', android: 'close', web: 'close' }}
+                      size={16}
+                      tintColor={theme.textSecondary}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+          </View>
+        </>
+      )}
+    </View>
+  );
+
   return (
     <TabScreen title="Kelola Lab">
       {loading ? (
@@ -271,10 +855,10 @@ export default function AslabKelolaScreen() {
           <SkeletonCardList count={3} />
         </View>
       ) : error ? (
-        <ErrorState message={error} onRetry={retry} />
-      ) : (
+        <ErrorState message={error} onRetry={handleRetry} />
+      ) : activeTab === 'practicums' ? (
         <FlatList
-          data={filteredLabs}
+          data={filteredPracticums}
           keyExtractor={(item) => item.id}
           style={styles.flex}
           keyboardShouldPersistTaps="handled"
@@ -285,247 +869,17 @@ export default function AslabKelolaScreen() {
           refreshControl={
             <RefreshControl
               colors={[theme.primary]}
-              onRefresh={refresh}
+              onRefresh={handleRefresh}
               refreshing={refreshing}
               tintColor={theme.textSecondary}
             />
           }
-          ListHeaderComponent={
-            <View style={styles.headerBlock}>
-              {/* 1. Ringkasan singkat distribusi */}
-              <View
-                style={[
-                  styles.summaryCard,
-                  Shadow.soft,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
-                ]}>
-                <SurfaceGradient borderRadius={Radius.card} variant="softCard" />
-                <SummaryItem label="Laboratorium" value={summary.labCount} />
-                <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
-                <SummaryItem label="Praktikan" value={summary.studentCount} />
-                <View style={[styles.summaryDivider, { backgroundColor: theme.border }]} />
-                <SummaryItem label="Asprak" value={summary.assistantCount} />
-              </View>
-
-              {/* 2. Grid 2x2 Aksi Pengelolaan Aslab */}
-              <View style={styles.actionSection}>
-                <View style={styles.sectionHeaderRow}>
-                  <View style={styles.sectionHeaderText}>
-                    <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                      Menu Pengelolaan
-                    </Text>
-                    <Text style={[styles.sectionSubtitle, { color: theme.textSecondary }]}>
-                      Tambah lab, atur anggota per lab, atau pindahkan antar lab
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.actionGrid}>
-                  <View style={styles.actionRow}>
-                    <QuickActionTile
-                      icon={{ ios: 'building.2', android: 'science', web: 'science' }}
-                      title="Lab per Matkul"
-                      subtitle="Buat lab sesuai matkul"
-                      onPress={() => router.push('/aslab/bulk/labs')}
-                    />
-                    <QuickActionTile
-                      icon={{ ios: 'person.badge.plus', android: 'person_add', web: 'person_add' }}
-                      title="Praktikan ke Lab"
-                      subtitle="Masukkan peserta lab"
-                      onPress={() => router.push('/aslab/bulk/praktikan')}
-                    />
-                  </View>
-                  <View style={styles.actionRow}>
-                    <QuickActionTile
-                      icon={{ ios: 'person.2', android: 'group', web: 'group' }}
-                      title="Asprak ke Lab"
-                      subtitle="Tugaskan asisten lab"
-                      onPress={() => router.push('/aslab/bulk/asprak')}
-                    />
-                    <QuickActionTile
-                      icon={{
-                        ios: 'arrow.left.arrow.right',
-                        android: 'swap_horiz',
-                        web: 'swap_horiz',
-                      }}
-                      title="Pindah Lab"
-                      subtitle={
-                        labs.length >= 2 ? 'Pindahkan anggota lab' : 'Perlu min. 2 lab'
-                      }
-                      disabled={labs.length < 2}
-                      onPress={() => router.push('/aslab/labs/transfer')}
-                    />
-                  </View>
-                </View>
-              </View>
-
-              {/* 3. Header Daftar Laboratorium + Tombol Tambah + Search & Filter */}
-              <View style={styles.listHeaderSection}>
-                <View style={styles.listTitleRow}>
-                  <View style={styles.listTitleGroup}>
-                    <Text style={[styles.sectionTitle, { color: theme.textPrimary }]}>
-                      Daftar Laboratorium
-                    </Text>
-                    <View
-                      style={[
-                        styles.countBadge,
-                        { backgroundColor: theme.surfaceSubtle },
-                      ]}>
-                      <Text style={[styles.countBadgeText, { color: theme.textSecondary }]}>
-                        {filteredLabs.length}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Tambah laboratorium baru"
-                    onPress={() => router.push('/aslab/labs/form')}
-                    style={({ pressed }) => [
-                      styles.addPillBtn,
-                      {
-                        backgroundColor: pressed
-                          ? theme.primaryPressed
-                          : theme.primary,
-                      },
-                    ]}>
-                    <SymbolView
-                      name={{ ios: 'plus', android: 'add', web: 'add' }}
-                      size={16}
-                      tintColor={theme.onPrimary}
-                    />
-                    <Text style={[styles.addPillText, { color: theme.onPrimary }]}>
-                      Tambah Lab
-                    </Text>
-                  </Pressable>
-                </View>
-
-                {labs.length > 0 ? (
-                  <View style={styles.filterBlock}>
-                    <View
-                      style={[
-                        styles.searchBar,
-                        {
-                          backgroundColor: theme.surface,
-                          borderColor: theme.border,
-                        },
-                      ]}>
-                      <SymbolView
-                        name={{
-                          ios: 'magnifyingglass',
-                          android: 'search',
-                          web: 'search',
-                        }}
-                        size={18}
-                        tintColor={theme.textTertiary}
-                      />
-                      <TextInput
-                        accessibilityLabel="Cari laboratorium"
-                        placeholder="Cari nama lab, gedung, atau matkul…"
-                        placeholderTextColor={theme.textTertiary}
-                        value={searchQuery}
-                        onChangeText={setSearchQuery}
-                        autoCorrect={false}
-                        returnKeyType="search"
-                        style={[styles.searchInput, { color: theme.textPrimary }]}
-                      />
-                      {searchQuery.length > 0 ? (
-                        <Pressable
-                          accessibilityLabel="Hapus pencarian"
-                          accessibilityRole="button"
-                          hitSlop={8}
-                          onPress={() => setSearchQuery('')}
-                          style={styles.clearIconBtn}>
-                          <SymbolView
-                            name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                            size={16}
-                            tintColor={theme.textSecondary}
-                          />
-                        </Pressable>
-                      ) : null}
-                    </View>
-
-                    {courseOptions.length > 0 ? (
-                      <View style={styles.filterChipRow}>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel="Filter berdasarkan mata kuliah"
-                          onPress={() => setCourseModalOpen(true)}
-                          style={({ pressed }) => [
-                            styles.courseFilterPill,
-                            {
-                              backgroundColor: activeCourse
-                                ? theme.primarySoft
-                                : theme.surface,
-                              borderColor: activeCourse ? theme.primary : theme.border,
-                              opacity: pressed ? 0.8 : 1,
-                            },
-                          ]}>
-                          <SymbolView
-                            name={{
-                              ios: 'book.closed',
-                              android: 'menu_book',
-                              web: 'menu_book',
-                            }}
-                            size={16}
-                            tintColor={activeCourse ? theme.primary : theme.textSecondary}
-                          />
-                          <Text
-                            numberOfLines={1}
-                            style={[
-                              styles.courseFilterText,
-                              {
-                                color: activeCourse
-                                  ? theme.primary
-                                  : theme.textPrimary,
-                              },
-                            ]}>
-                            {activeCourse ?? 'Semua mata kuliah'}
-                          </Text>
-                          <SymbolView
-                            name={{
-                              ios: 'chevron.down',
-                              android: 'keyboard_arrow_down',
-                              web: 'keyboard_arrow_down',
-                            }}
-                            size={16}
-                            tintColor={activeCourse ? theme.primary : theme.textSecondary}
-                          />
-                        </Pressable>
-
-                        {activeCourse ? (
-                          <Pressable
-                            accessibilityLabel="Hapus filter mata kuliah"
-                            accessibilityRole="button"
-                            hitSlop={6}
-                            onPress={() => setSelectedCourse(null)}
-                            style={({ pressed }) => [
-                              styles.resetChipBtn,
-                              {
-                                backgroundColor: theme.surfaceSubtle,
-                                borderColor: theme.border,
-                                opacity: pressed ? 0.75 : 1,
-                              },
-                            ]}>
-                            <SymbolView
-                              name={{ ios: 'xmark', android: 'close', web: 'close' }}
-                              size={15}
-                              tintColor={theme.textSecondary}
-                            />
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    ) : null}
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          }
+          ListHeaderComponent={headerBlock}
           ListEmptyComponent={
-            hasActiveFilter ? (
+            hasActivePracticumFilter ? (
               <EmptyState
-                title="Laboratorium tidak ditemukan"
-                description="Tidak ada laboratorium yang cocok dengan pencarian atau filter mata kuliah saat ini."
+                title="Lab praktikum tidak ditemukan"
+                description="Tidak ada lab praktikum yang cocok dengan pencarian atau filter mata kuliah saat ini."
                 actionLabel="Reset filter"
                 onAction={() => {
                   setSearchQuery('');
@@ -534,14 +888,52 @@ export default function AslabKelolaScreen() {
               />
             ) : (
               <EmptyState
-                title="Belum ada laboratorium"
-                description="Tambahkan laboratorium beserta mata kuliah, cakupan lokasi presensi, batas keterlambatan, dan nominal denda."
-                actionLabel="Tambah laboratorium"
+                title="Belum ada lab praktikum"
+                description="Tambahkan lab praktikum beserta mata kuliah, kelas, batas keterlambatan, nominal denda, serta Asprak dan Praktikan."
+                actionLabel="Tambah lab praktikum"
+                onAction={() => router.push('/aslab/practicums/form')}
+              />
+            )
+          }
+          renderItem={renderPracticumCard}
+        />
+      ) : (
+        <FlatList
+          data={filteredPlaces}
+          keyExtractor={(item) => item.id}
+          style={styles.flex}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: Math.max(insets.bottom, Spacing.two) + Spacing.five },
+          ]}
+          refreshControl={
+            <RefreshControl
+              colors={[theme.primary]}
+              onRefresh={handleRefresh}
+              refreshing={refreshing}
+              tintColor={theme.textSecondary}
+            />
+          }
+          ListHeaderComponent={headerBlock}
+          ListEmptyComponent={
+            hasActivePlaceFilter ? (
+              <EmptyState
+                title="Lab tempat tidak ditemukan"
+                description="Tidak ada ruangan laboratorium yang cocok dengan pencarian saat ini."
+                actionLabel="Reset pencarian"
+                onAction={() => setSearchQuery('')}
+              />
+            ) : (
+              <EmptyState
+                title="Belum ada lab tempat"
+                description="Tambahkan lokasi fisik laboratorium beserta koordinat peta dan radius presensi."
+                actionLabel="Tambah lab tempat"
                 onAction={() => router.push('/aslab/labs/form')}
               />
             )
           }
-          renderItem={renderCard}
+          renderItem={renderPlaceCard}
         />
       )}
 
@@ -549,27 +941,49 @@ export default function AslabKelolaScreen() {
         visible={courseModalOpen}
         options={courseOptions}
         selectedCourse={activeCourse}
-        totalCount={labs.length}
+        totalCount={practicums.length}
         onSelect={setSelectedCourse}
         onClose={() => setCourseModalOpen(false)}
       />
 
       <ConfirmModal
-        visible={pendingDelete !== null}
+        visible={pendingDeletePracticum !== null}
         destructive
-        title="Hapus laboratorium?"
+        title="Hapus lab praktikum?"
         message={
-          pendingDelete
-            ? `Hapus "${pendingDelete.nama}" dari daftar laboratorium? Sesi yang tertaut ke laboratorium ini tidak akan memiliki referensi lokasi sampai ditautkan ulang.`
+          pendingDeletePracticum
+            ? `Hapus "${pendingDeletePracticum.name} (${pendingDeletePracticum.className})" beserta seluruh sesi dan catatan kehadiran di dalamnya?`
             : ''
         }
         confirmLabel={deleting ? 'Menghapus…' : 'Hapus'}
         onCancel={() => {
           if (!deleting) {
-            setPendingDelete(null);
+            setPendingDeletePracticum(null);
           }
         }}
-        onConfirm={handleConfirmDelete}
+        onConfirm={() => {
+          void handleConfirmDeletePracticum();
+        }}
+      />
+
+      <ConfirmModal
+        visible={pendingDeletePlace !== null}
+        destructive
+        title="Hapus lab tempat?"
+        message={
+          pendingDeletePlace
+            ? `Hapus "${pendingDeletePlace.nama}" dari daftar lab tempat? Sesi yang tertaut ke ruangan ini tidak akan memiliki titik geofence sampai ditautkan ulang.`
+            : ''
+        }
+        confirmLabel={deleting ? 'Menghapus…' : 'Hapus'}
+        onCancel={() => {
+          if (!deleting) {
+            setPendingDeletePlace(null);
+          }
+        }}
+        onConfirm={() => {
+          void handleConfirmDeletePlace();
+        }}
       />
     </TabScreen>
   );
@@ -687,7 +1101,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   headerBlock: {
-    gap: Spacing.four,
+    gap: Spacing.three,
   },
   summaryCard: {
     flexDirection: 'row',
@@ -695,13 +1109,13 @@ const styles = StyleSheet.create({
     borderRadius: Radius.card,
     borderWidth: 1,
     paddingVertical: Spacing.three,
-    paddingHorizontal: Spacing.two,
+    paddingHorizontal: Spacing.one,
   },
   summaryItem: {
     flex: 1,
     alignItems: 'center',
     gap: 2,
-    paddingHorizontal: Spacing.one,
+    paddingHorizontal: 4,
   },
   summaryValue: {
     ...Typography.sectionTitle,
@@ -710,10 +1124,19 @@ const styles = StyleSheet.create({
   },
   summaryLabel: {
     ...Typography.caption,
+    fontSize: 11,
   },
   summaryDivider: {
     width: 1,
-    height: 32,
+    height: 30,
+  },
+  hintBanner: {
+    borderRadius: Radius.lg,
+    padding: Spacing.three,
+  },
+  hintText: {
+    ...Typography.caption,
+    lineHeight: 18,
   },
   actionSection: {
     gap: Spacing.two,

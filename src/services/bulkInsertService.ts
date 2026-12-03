@@ -14,12 +14,16 @@ import {
 import { validateLabRowData, validateMemberRowData } from '@/lib/bulk-parser';
 import { getHumanReadableErrorMessage } from './errorHandler';
 import { auth, db } from './firebase';
-import { mapLaboratory, validateLaboratoryInput } from './labService';
+import {
+  resolveAssistantDisplayName,
+  validatePracticumFormInput,
+} from './practicumService';
+import { mapPracticum } from './scheduleService';
 import type {
   BulkLabRowData,
   BulkMemberRowData,
   BulkRowItem,
-  Laboratory,
+  Practicum,
 } from '@/types/attendance';
 import type { UserProfile } from '@/types/auth';
 
@@ -40,6 +44,7 @@ export interface MemberLookupCache {
   targetById: Map<string, UserProfile | null>;
   oppositeByEmail: Map<string, UserProfile | null>;
   oppositeById: Map<string, UserProfile | null>;
+  nameByUid: Map<string, string>;
 }
 
 export function createMemberLookupCache(
@@ -51,6 +56,7 @@ export function createMemberLookupCache(
     targetById: new Map(),
     oppositeByEmail: new Map(),
     oppositeById: new Map(),
+    nameByUid: new Map(),
   };
 }
 
@@ -58,47 +64,47 @@ function hasRowErrors<T>(row: BulkRowItem<T>): boolean {
   return Object.values(row.errors).some((msg) => Boolean(msg));
 }
 
+function practicumDuplicateKey(name: string, className: string): string {
+  return `${name.trim().toLowerCase()}::${className.trim().toLowerCase()}`;
+}
+
 /**
- * Memvalidasi seluruh baris Bulk Laboratorium terhadap aturan field & duplikasi nama
- * pada mata kuliah yang sama maupun duplikasi antar baris staging.
+ * Memvalidasi seluruh baris Bulk Lab Praktikum terhadap aturan field & duplikasi
+ * `(nama + kelas)` pada mata kuliah yang sama maupun duplikasi antar baris staging.
  */
 export function validateBulkLabRows(
   rows: BulkRowItem<BulkLabRowData>[],
   courseName: string,
-  existingLabs: Laboratory[]
+  existingPracticums: Practicum[]
 ): BulkRowItem<BulkLabRowData>[] {
   const normalizedCourse = courseName.trim().toLowerCase();
-  const existingNames = new Set(
-    existingLabs
-      .filter((lab) => lab.courseName.trim().toLowerCase() === normalizedCourse)
-      .map((lab) => lab.nama.trim().toLowerCase())
-      .filter(Boolean)
+  const existingKeys = new Set(
+    existingPracticums
+      .filter((prac) => prac.courseName.trim().toLowerCase() === normalizedCourse)
+      .map((prac) => practicumDuplicateKey(prac.name, prac.className))
   );
 
-  const seenStagingNames = new Set<string>();
+  const seenStagingKeys = new Set<string>();
 
   return rows.map((row) => {
     const data: BulkLabRowData = {
       nama: row.data.nama.trim(),
-      gedung: row.data.gedung.trim(),
-      latitude: row.data.latitude.trim(),
-      longitude: row.data.longitude.trim(),
-      radius_meter: row.data.radius_meter.trim(),
+      kelas: row.data.kelas.trim(),
       grace_period_minutes: row.data.grace_period_minutes.trim(),
       late_fine_amount: row.data.late_fine_amount.trim(),
     };
 
     const errors = validateLabRowData(data);
-    const normalizedName = data.nama.toLowerCase();
+    const dupKey = practicumDuplicateKey(data.nama, data.kelas);
 
-    if (!errors.nama && normalizedName) {
-      if (existingNames.has(normalizedName)) {
-        errors.nama = `Laboratorium "${data.nama}" sudah ada untuk mata kuliah ini.`;
+    if (!errors.nama && !errors.kelas && data.nama && data.kelas) {
+      if (existingKeys.has(dupKey)) {
+        errors.nama = `Lab praktikum "${data.nama} (${data.kelas})" sudah ada untuk mata kuliah ini.`;
       } else if (row.decision !== 'denied') {
-        if (seenStagingNames.has(normalizedName)) {
-          errors.nama = `Duplikat nama "${data.nama}" pada file ini.`;
+        if (seenStagingKeys.has(dupKey)) {
+          errors.nama = `Duplikat "${data.nama} (${data.kelas})" pada file ini.`;
         } else {
-          seenStagingNames.add(normalizedName);
+          seenStagingKeys.add(dupKey);
         }
       }
     }
@@ -179,12 +185,13 @@ async function runLimited<T>(
 
 /**
  * Memvalidasi baris Bulk Praktikan atau Bulk Asprak terhadap koleksi `users`
- * (cek keberadaan akun & kesesuaian role), duplikasi di lab tujuan, dan duplikasi antar baris.
+ * (cek keberadaan akun & kesesuaian role), duplikasi di Lab Praktikum tujuan,
+ * dan duplikasi antar baris.
  */
 export async function validateBulkMemberRows(
   kind: 'praktikan' | 'asprak',
   rows: BulkRowItem<BulkMemberRowData>[],
-  targetLab: Laboratory,
+  targetPracticum: Practicum,
   lookupCache?: MemberLookupCache
 ): Promise<BulkRowItem<BulkMemberRowData>[]> {
   const targetRole: 'praktikan' | 'asisten' =
@@ -196,7 +203,7 @@ export async function validateBulkMemberRows(
   const oppositeLabel = kind === 'praktikan' ? 'Asprak (asisten)' : 'Praktikan';
 
   const existingIds = new Set(
-    kind === 'praktikan' ? targetLab.studentIds : targetLab.assistantIds
+    kind === 'praktikan' ? targetPracticum.studentIds : targetPracticum.assistantIds
   );
 
   const normalizedRows = rows.map((row) => {
@@ -235,6 +242,9 @@ export async function validateBulkMemberRows(
         ...uncachedEmails.map((email) => async () => {
           const user = await queryUserByField(targetRole, 'email', email);
           cache.targetByEmail.set(email, user);
+          if (user?.name) {
+            cache.nameByUid.set(user.uid, user.name);
+          }
           if (!user) {
             const other = await queryUserByField(oppositeRole, 'email', email);
             cache.oppositeByEmail.set(email, other);
@@ -245,6 +255,9 @@ export async function validateBulkMemberRows(
         ...uncachedIds.map((identifier) => async () => {
           const user = await queryUserByField(targetRole, 'identifier', identifier);
           cache.targetById.set(identifier, user);
+          if (user?.name) {
+            cache.nameByUid.set(user.uid, user.name);
+          }
           if (!user) {
             const other = await queryUserByField(oppositeRole, 'identifier', identifier);
             cache.oppositeById.set(identifier, other);
@@ -302,13 +315,14 @@ export async function validateBulkMemberRows(
           errors.email = `Email tidak cocok dengan akun pemilik ${idLabel} (${matched.email}).`;
         } else {
           matchedUserId = matched.uid;
+          cache.nameByUid.set(matched.uid, matched.name);
           statusNote = `Akun cocok: ${matched.name} (${matched.identifier})`;
 
           if (existingIds.has(matched.uid)) {
             const dupField: keyof BulkMemberRowData = data.identifier
               ? 'identifier'
               : 'email';
-            errors[dupField] = 'Sudah terdaftar di laboratorium tujuan.';
+            errors[dupField] = 'Sudah terdaftar di lab praktikum tujuan.';
           } else if (row.decision !== 'denied') {
             if (seenUids.has(matched.uid)) {
               const dupField: keyof BulkMemberRowData = data.identifier
@@ -339,17 +353,18 @@ export async function validateBulkMemberRows(
 }
 
 /**
- * Menyimpan seluruh baris laboratorium berstatus `accepted` dan valid ke Firestore
- * menggunakan `writeBatch` (dipecah per 400 operasi). Baris `denied` / `pending` diabaikan.
+ * Menyimpan seluruh baris Lab Praktikum berstatus `accepted` dan valid ke koleksi
+ * `practicums` menggunakan `writeBatch`.
  */
 export async function commitBulkLabs(params: {
   courseName: string;
+  defaultLabId?: string;
   rows: BulkRowItem<BulkLabRowData>[];
   managedByAslabId?: string;
 }): Promise<BulkCommitSummary> {
   const courseName = params.courseName.trim();
   if (!courseName) {
-    throw new Error('Mata kuliah wajib diisi sebelum menyimpan laboratorium.');
+    throw new Error('Mata kuliah wajib diisi sebelum menyimpan lab praktikum.');
   }
 
   const managedByAslabId =
@@ -377,6 +392,7 @@ export async function commitBulkLabs(params: {
   let failedCount = 0;
   const errorMessages: string[] = [];
   const savedRowIds: string[] = [];
+  const defaultLabId = params.defaultLabId?.trim() ?? '';
 
   for (let i = 0; i < acceptedRows.length; i += BULK_WRITE_BATCH_LIMIT) {
     const chunk = acceptedRows.slice(i, i + BULK_WRITE_BATCH_LIMIT);
@@ -385,15 +401,13 @@ export async function commitBulkLabs(params: {
     let chunkInvalid = false;
 
     for (const row of chunk) {
-      const { parsed } = validateLaboratoryInput({
-        nama: row.data.nama,
-        gedung: row.data.gedung,
+      const { parsed } = validatePracticumFormInput({
         courseName,
-        latitude: row.data.latitude,
-        longitude: row.data.longitude,
-        radius_meter: row.data.radius_meter,
-        grace_period_minutes: row.data.grace_period_minutes,
-        late_fine_amount: row.data.late_fine_amount,
+        name: row.data.nama,
+        className: row.data.kelas,
+        labId: defaultLabId,
+        gracePeriodMinutes: row.data.grace_period_minutes,
+        lateFineAmount: row.data.late_fine_amount,
       });
 
       if (!parsed) {
@@ -405,20 +419,21 @@ export async function commitBulkLabs(params: {
         break;
       }
 
-      const ref = doc(collection(db, 'laboratorium'));
+      const ref = doc(collection(db, 'practicums'));
       batch.set(ref, {
-        nama: parsed.nama,
-        gedung: parsed.gedung,
         courseName: parsed.courseName,
-        latitude: parsed.latitude,
-        longitude: parsed.longitude,
-        radius_meter: parsed.radius_meter,
-        grace_period_minutes: parsed.grace_period_minutes,
-        late_fine_amount: parsed.late_fine_amount,
+        name: parsed.name,
+        className: parsed.className,
+        labId: parsed.labId,
         managedByAslabId,
+        assistantId: '',
         assistantIds: [],
+        assistantName: '',
         studentIds: [],
-        updated_at: serverTimestamp(),
+        gracePeriodMinutes: parsed.gracePeriodMinutes,
+        lateFineAmount: parsed.lateFineAmount,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
       preparedIds.push(row.rowId);
     }
@@ -448,12 +463,13 @@ export async function commitBulkLabs(params: {
 
 /**
  * Menyimpan baris anggota (`praktikan` atau `asprak`) berstatus `accepted` dan valid
- * ke laboratorium tujuan menggunakan `writeBatch` Firestore.
+ * langsung ke Lab Praktikum tujuan (`practicums/{practicumId}`).
  */
 export async function commitBulkMembers(params: {
   kind: 'praktikan' | 'asprak';
-  labId: string;
+  practicumId: string;
   rows: BulkRowItem<BulkMemberRowData>[];
+  knownNames?: Map<string, string>;
 }): Promise<BulkCommitSummary> {
   const acceptedRows = params.rows.filter(
     (row) =>
@@ -474,32 +490,20 @@ export async function commitBulkMembers(params: {
   }
 
   try {
-    const labRef = doc(db, 'laboratorium', params.labId);
-    const snap = await getDoc(labRef);
+    const practicumRef = doc(db, 'practicums', params.practicumId);
+    const snap = await getDoc(practicumRef);
     if (!snap.exists()) {
-      throw new Error('Laboratorium tujuan tidak ditemukan.');
+      throw new Error('Lab praktikum tujuan tidak ditemukan.');
     }
 
-    const lab = mapLaboratory(snap.id, snap.data());
-    if (!lab.courseName.trim()) {
-      throw new Error(
-        'Lengkapi data mata kuliah laboratorium ini terlebih dahulu melalui menu Ubah laboratorium.'
-      );
-    }
-
-    const managedByAslabId =
-      lab.managedByAslabId.trim() || auth.currentUser?.uid || '';
-    if (!managedByAslabId) {
-      throw new Error('Sesi aslab tidak valid. Silakan masuk ulang.');
-    }
-
+    const practicum = mapPracticum(snap.id, snap.data());
     const currentList =
-      params.kind === 'praktikan' ? [...lab.studentIds] : [...lab.assistantIds];
+      params.kind === 'praktikan'
+        ? [...practicum.studentIds]
+        : [...practicum.assistantIds];
     const currentSet = new Set(currentList);
     const savedRowIds: string[] = [];
     let addedCount = 0;
-
-    const addedUids: string[] = [];
 
     acceptedRows.forEach((row) => {
       const uid = row.matchedUserId;
@@ -507,7 +511,6 @@ export async function commitBulkMembers(params: {
       if (!currentSet.has(uid)) {
         currentSet.add(uid);
         currentList.push(uid);
-        addedUids.push(uid);
         addedCount += 1;
       }
       savedRowIds.push(row.rowId);
@@ -515,44 +518,23 @@ export async function commitBulkMembers(params: {
 
     if (addedCount > 0) {
       const batch = writeBatch(db);
-      batch.update(labRef, {
-        nama: lab.nama,
-        gedung: lab.gedung,
-        courseName: lab.courseName,
-        latitude: lab.latitude,
-        longitude: lab.longitude,
-        radius_meter: lab.radius_meter,
-        grace_period_minutes: lab.grace_period_minutes,
-        late_fine_amount: lab.late_fine_amount,
-        managedByAslabId,
-        assistantIds: params.kind === 'asprak' ? currentList : lab.assistantIds,
-        studentIds: params.kind === 'praktikan' ? currentList : lab.studentIds,
-        updated_at: serverTimestamp(),
-      });
-
       if (params.kind === 'praktikan') {
-        try {
-          const linkedPracs = await getDocs(
-            query(collection(db, 'practicums'), where('labId', '==', params.labId))
-          );
-          linkedPracs.forEach((pracDoc) => {
-            const data = pracDoc.data();
-            const existingStudents = Array.isArray(data.studentIds)
-              ? data.studentIds.filter((id: unknown): id is string => typeof id === 'string')
-              : [];
-            const studentSet = new Set(existingStudents);
-            const nextAdditions = addedUids.filter((id) => !studentSet.has(id));
-            if (nextAdditions.length > 0) {
-              batch.update(pracDoc.ref, {
-                studentIds: [...existingStudents, ...nextAdditions],
-              });
-            }
-          });
-        } catch {
-          // Tetap commit anggota lab bila Rules practicums belum di-publish.
-        }
+        batch.update(practicumRef, {
+          studentIds: currentList,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const assistantName = await resolveAssistantDisplayName(
+          currentList,
+          params.knownNames
+        );
+        batch.update(practicumRef, {
+          assistantIds: currentList,
+          assistantId: currentList[0] ?? '',
+          assistantName,
+          updatedAt: serverTimestamp(),
+        });
       }
-
       await batch.commit();
     }
 

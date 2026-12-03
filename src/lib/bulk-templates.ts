@@ -13,15 +13,7 @@ export interface BulkTemplateSpec {
 }
 
 export const BULK_TEMPLATE_COLUMNS: Record<BulkInsertKind, readonly string[]> = {
-  labs: [
-    'nama',
-    'gedung',
-    'latitude',
-    'longitude',
-    'radius_meter',
-    'grace_period_minutes',
-    'late_fine_amount',
-  ],
+  labs: ['nama', 'kelas', 'grace_period_minutes', 'late_fine_amount'],
   praktikan: ['nim', 'email', 'nama'],
   asprak: ['nip', 'email', 'nama'],
 };
@@ -29,28 +21,12 @@ export const BULK_TEMPLATE_COLUMNS: Record<BulkInsertKind, readonly string[]> = 
 const BULK_TEMPLATE_SPECS: Record<BulkInsertKind, BulkTemplateSpec> = {
   labs: {
     kind: 'labs',
-    filename: 'template-bulk-laboratorium.csv',
-    title: 'Template Bulk Laboratorium',
+    filename: 'template-bulk-lab-praktikum.csv',
+    title: 'Template Bulk Lab Praktikum',
     headers: BULK_TEMPLATE_COLUMNS.labs,
     sampleRows: [
-      [
-        'Lab Pemrograman 1',
-        'Gedung E Lantai 2',
-        '-7.049821',
-        '110.439123',
-        '50',
-        '15',
-        '5000',
-      ],
-      [
-        'Lab Pemrograman 2',
-        'Gedung E Lantai 3',
-        '-7.049950',
-        '110.439250',
-        '75',
-        '10',
-        '10000',
-      ],
+      ['Lab Pemrograman 1', 'IF-3A', '15', '5000'],
+      ['Lab Pemrograman 2', 'IF-3B', '10', '10000'],
     ],
   },
   praktikan: {

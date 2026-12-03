@@ -64,9 +64,9 @@ async function collectTokensForUids(uids: string[]): Promise<string[]> {
 
 /**
  * Menentukan UID Aslab penerima notifikasi pembayaran denda:
- * 1. Utamakan `managedByAslabId` pada `laboratorium/{labId}` atau `practicums/{practicumId}`
- *    bila akun tersebut benar berperan `aslab` dan memiliki token push aktif.
- * 2. Fallback ke seluruh akun dengan `role == 'aslab'` agar lab tanpa pemilik eksplisit
+ * 1. Utamakan `managedByAslabId` pada `practicums/{practicumId}` (pemilik Lab Praktikum
+ *    & kebijakan denda), lalu fallback ke `laboratorium/{labId}`.
+ * 2. Fallback ke seluruh akun dengan `role == 'aslab'` agar denda tanpa pemilik eksplisit
  *    tetap mengirimkan laporan pembayaran ke Aslab.
  */
 async function resolveAslabRecipientUids(params: {
@@ -79,19 +79,7 @@ async function resolveAslabRecipientUids(params: {
   let resolvedLabId = params.labId?.trim() ?? '';
   let candidateAslabId = '';
 
-  if (resolvedLabId) {
-    const labSnap = await db
-      .collection('laboratorium')
-      .doc(resolvedLabId)
-      .get()
-      .catch(() => null);
-    const managed = labSnap?.exists ? labSnap.data()?.managedByAslabId : null;
-    if (typeof managed === 'string' && managed.trim()) {
-      candidateAslabId = managed.trim();
-    }
-  }
-
-  if (!candidateAslabId && params.practicumId?.trim()) {
+  if (params.practicumId?.trim()) {
     const pracSnap = await db
       .collection('practicums')
       .doc(params.practicumId.trim())
@@ -104,28 +92,29 @@ async function resolveAslabRecipientUids(params: {
         pracData.managedByAslabId.trim()
       ) {
         candidateAslabId = pracData.managedByAslabId.trim();
-      } else {
+      } else if (!resolvedLabId) {
         const pracLabId =
           typeof pracData.labId === 'string'
             ? pracData.labId.trim()
             : typeof pracData.lab_id === 'string'
               ? pracData.lab_id.trim()
               : '';
-        if (pracLabId && pracLabId !== resolvedLabId) {
+        if (pracLabId) {
           resolvedLabId = pracLabId;
-          const labSnap = await db
-            .collection('laboratorium')
-            .doc(pracLabId)
-            .get()
-            .catch(() => null);
-          const managed = labSnap?.exists
-            ? labSnap.data()?.managedByAslabId
-            : null;
-          if (typeof managed === 'string' && managed.trim()) {
-            candidateAslabId = managed.trim();
-          }
         }
       }
+    }
+  }
+
+  if (!candidateAslabId && resolvedLabId) {
+    const labSnap = await db
+      .collection('laboratorium')
+      .doc(resolvedLabId)
+      .get()
+      .catch(() => null);
+    const managed = labSnap?.exists ? labSnap.data()?.managedByAslabId : null;
+    if (typeof managed === 'string' && managed.trim()) {
+      candidateAslabId = managed.trim();
     }
   }
 

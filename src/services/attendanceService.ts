@@ -152,10 +152,10 @@ interface SessionFinePolicy {
 }
 
 /**
- * Membaca jadwal sesi, praktikum, dan kebijakan laboratorium (toleransi
- * keterlambatan & nominal denda). Kebijakan di `laboratorium/{labId}` selalu
- * diutamakan; bila sesi lama hanya menyimpan nama ruang, sistem mencocokkannya
- * ke dokumen laboratorium lalu jatuh ke pengaturan praktikum/bawaan.
+ * Membaca jadwal sesi, kebijakan keterlambatan & denda dari Lab Praktikum
+ * (`practicums/{pid}`), serta informasi lokasi dari Lab Tempat (`laboratorium/{labId}`).
+ * Untuk kompatibilitas dokumen lama yang belum memiliki kebijakan di `practicums`,
+ * sistem jatuh ke field lama di `laboratorium` lalu nilai bawaan (15 mnt, Rp 0).
  */
 async function resolveSessionFinePolicy(
   practicumId: string,
@@ -191,8 +191,8 @@ async function resolveSessionFinePolicy(
     practicumData?.lab_id
   );
   let labName = room || 'Laboratorium';
-  let labGrace: number | undefined;
-  let labFine: number | undefined;
+  let legacyLabGrace: number | undefined;
+  let legacyLabFine: number | undefined;
 
   if (labId) {
     try {
@@ -200,15 +200,15 @@ async function resolveSessionFinePolicy(
       if (labSnap.exists()) {
         const labData = labSnap.data();
         labName = firstNonEmptyString(labData.nama, labData.name, labName) || 'Laboratorium';
-        labGrace = parseNonNegativeInt(
+        legacyLabGrace = parseNonNegativeInt(
           labData.grace_period_minutes ?? labData.gracePeriodMinutes
         );
-        labFine = parseNonNegativeInt(
+        legacyLabFine = parseNonNegativeInt(
           labData.late_fine_amount ?? labData.lateFineAmount
         );
       }
     } catch {
-      // Abaikan kegagalan baca lab; fallback ke pengaturan praktikum/bawaan.
+      // Abaikan kegagalan baca lab; tetap gunakan kebijakan praktikum/bawaan.
     }
   } else if (room) {
     try {
@@ -237,11 +237,9 @@ async function resolveSessionFinePolicy(
       if (matched) {
         labId = matched.id;
         labName = matched.name || labName;
-        labGrace = matched.gracePeriodMinutes;
-        labFine = matched.lateFineAmount;
       }
     } catch {
-      // Abaikan kegagalan pencocokan lab; fallback ke pengaturan praktikum/bawaan.
+      // Abaikan kegagalan pencocokan lab; tetap gunakan kebijakan praktikum/bawaan.
     }
   }
 
@@ -259,8 +257,8 @@ async function resolveSessionFinePolicy(
     openedAt,
     labId,
     labName,
-    gracePeriodMinutes: labGrace ?? practicumGrace ?? 15,
-    lateFineAmount: labFine ?? practicumFine ?? 0,
+    gracePeriodMinutes: practicumGrace ?? legacyLabGrace ?? 15,
+    lateFineAmount: practicumFine ?? legacyLabFine ?? 0,
   };
 }
 

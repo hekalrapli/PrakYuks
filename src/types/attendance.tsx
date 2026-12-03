@@ -99,16 +99,23 @@ export interface LabPolicy {
 
 export interface Practicum {
   id: string;
+  courseName: string;
   name: string;
   className: string;
+  /** Primary assistant UID for backwards compatibility (`assistantIds[0] ?? ''`). */
   assistantId: string;
+  /** Multi-Asprak UID list (`assistantIds`). */
+  assistantIds: string[];
   /** Nama asisten didenormalisasi agar praktikan dapat menampilkannya. */
   assistantName?: string;
-  studentIds?: string[];
+  studentIds: string[];
+  /** Optional default Lab Tempat ID. */
   labId?: string;
   managedByAslabId?: string;
-  gracePeriodMinutes?: number;
-  lateFineAmount?: number;
+  gracePeriodMinutes: number;
+  lateFineAmount: number;
+  createdAt?: FirestoreTimestamp;
+  updatedAt?: FirestoreTimestamp;
 }
 
 export interface Session {
@@ -139,19 +146,15 @@ export interface SessionConflict {
   status: SessionStatus;
 }
 
+/** Lab Tempat (lokasi fisik & radius geofence pada koleksi `laboratorium`). */
 export interface Laboratory {
   id: string;
   nama: string;
   gedung: string;
-  courseName: string;
   latitude: number;
   longitude: number;
   radius_meter: number;
-  grace_period_minutes: number;
-  late_fine_amount: number;
   managedByAslabId: string;
-  assistantIds: string[];
-  studentIds: string[];
   updated_at: FirestoreTimestamp;
 }
 
@@ -160,10 +163,7 @@ export type BulkRowDecision = 'pending' | 'accepted' | 'denied';
 
 export interface BulkLabRowData {
   nama: string;
-  gedung: string;
-  latitude: string;
-  longitude: string;
-  radius_meter: string;
+  kelas: string;
   grace_period_minutes: string;
   late_fine_amount: string;
 }

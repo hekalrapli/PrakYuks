@@ -111,6 +111,7 @@ export interface DashboardSnapshot {
   bounds: PeriodBounds;
   summary: {
     labCount: number;
+    practicumCount: number;
     uniqueStudentCount: number;
     uniqueAssistantCount: number;
     openSessionCount: number;
@@ -377,12 +378,9 @@ export function buildDashboardSnapshot(params: {
 
   const uniqueStudents = new Set<string>();
   const uniqueAssistants = new Set<string>();
-  params.labs.forEach((lab) => {
-    lab.studentIds.forEach((uid) => uniqueStudents.add(uid));
-    lab.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
-  });
   params.practicums.forEach((prac) => {
-    prac.studentIds?.forEach((uid) => uniqueStudents.add(uid));
+    prac.studentIds.forEach((uid) => uniqueStudents.add(uid));
+    prac.assistantIds.forEach((uid) => uniqueAssistants.add(uid));
     if (prac.assistantId) uniqueAssistants.add(prac.assistantId);
   });
 
@@ -435,7 +433,7 @@ export function buildDashboardSnapshot(params: {
       };
     });
 
-  // Status live per laboratorium
+  // Status live per Lab Tempat (ruang fisik)
   const labStatuses: LabLiveStatusItem[] = params.labs
     .map((lab) => {
       const sessionsOfLab = params.sessions.filter((session) => {
@@ -469,6 +467,24 @@ export function buildDashboardSnapshot(params: {
         ? practicumById.get(leadSession.practicumId)
         : undefined;
 
+      const linkedPracs = params.practicums.filter((p) => p.labId === lab.id);
+      const linkedStudents = new Set<string>();
+      const linkedAssistants = new Set<string>();
+      linkedPracs.forEach((p) => {
+        p.studentIds.forEach((uid) => linkedStudents.add(uid));
+        p.assistantIds.forEach((uid) => linkedAssistants.add(uid));
+        if (p.assistantId) linkedAssistants.add(p.assistantId);
+      });
+
+      const assistantLabel =
+        leadPrac?.assistantName?.trim() ||
+        (leadPrac
+          ? `${leadPrac.assistantIds.length} Asprak`
+          : linkedAssistants.size > 0
+            ? `${linkedAssistants.size} Asprak`
+            : 'Belum ada asprak');
+      const studentCount = leadPrac ? leadPrac.studentIds.length : linkedStudents.size;
+
       return {
         lab,
         status,
@@ -478,10 +494,8 @@ export function buildDashboardSnapshot(params: {
           ? `${leadSession.startTime}–${leadSession.endTime}`
           : undefined,
         activeDateLabel: leadSession?.date,
-        assistantLabel:
-          leadPrac?.assistantName ||
-          `${lab.assistantIds.length} Asprak`,
-        studentCount: lab.studentIds.length,
+        assistantLabel,
+        studentCount,
         sessionCountInPeriod: inPeriodCount,
       };
     })
@@ -613,14 +627,14 @@ export function buildDashboardSnapshot(params: {
     });
   }
 
-  const labsNeedingSetup = params.labs.filter(
-    (lab) => lab.assistantIds.length === 0 || lab.studentIds.length === 0
+  const practicumsNeedingSetup = params.practicums.filter(
+    (prac) => prac.assistantIds.length === 0 || prac.studentIds.length === 0
   ).length;
-  if (labsNeedingSetup > 0) {
+  if (practicumsNeedingSetup > 0) {
     alerts.push({
       id: 'labs-incomplete',
       tone: 'info',
-      title: `${labsNeedingSetup} lab belum lengkap anggotanya`,
+      title: `${practicumsNeedingSetup} lab praktikum belum lengkap anggotanya`,
       description: 'Lengkapi penugasan Asprak atau peserta praktikan di menu Kelola.',
       route: '/aslab/labs',
     });
@@ -630,6 +644,7 @@ export function buildDashboardSnapshot(params: {
     bounds,
     summary: {
       labCount: params.labs.length,
+      practicumCount: params.practicums.length,
       uniqueStudentCount: uniqueStudents.size,
       uniqueAssistantCount: uniqueAssistants.size,
       openSessionCount: openSessions.length,

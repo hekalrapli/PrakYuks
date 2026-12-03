@@ -20,6 +20,7 @@ import { Radius, Shadow, Spacing, Typography } from '@/constants/theme';
 import { usePracticumFeed } from '@/hooks/use-practicum-feed';
 import { useTheme } from '@/hooks/use-theme';
 import { getEffectiveSessionStatus } from '@/lib/session-date';
+import { isAssistantOfPracticum } from '@/services/scheduleService';
 import { useAuth } from '@/store/auth-context';
 import { useThemeMode } from '@/store/theme-context';
 
@@ -56,7 +57,7 @@ export default function AsistenClassPracticumsScreen() {
     }
     return practicums
       .filter((item) => {
-        if (item.assistantId !== assistantUid) {
+        if (!isAssistantOfPracticum(item, assistantUid)) {
           return false;
         }
         const itemClass = (item.className.trim() || 'Umum').toLowerCase();
