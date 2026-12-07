@@ -77,8 +77,8 @@ Aplikasi mobile manajemen praktikum dan presensi laboratorium berbasis **Expo / 
 ### 1. Clone & Install Dependency
 
 ```bash
-git clone https://github.com/hekalrapli/prakyuks.git
-cd prakyuks
+git clone https://github.com/hekalrapli/PrakYuks.git
+cd PrakYuks
 npm install
 
 # Install dependency backend pembayaran (opsional jika memakai backend lokal)

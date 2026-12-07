@@ -12,7 +12,7 @@ Seluruh kredensial sensitif (`MIDTRANS_SERVER_KEY`, `MIDTRANS_SIGNATURE_SECRET_K
 | `GET /api/payments/status/:orderId` | `Bearer <Firebase ID Token>` | Verifikasi server-to-server ke Midtrans Status API & sinkronkan ke Firestore |
 
 ## Deploy ke Vercel (Rekomendasi)
-1. Buka [vercel.com](https://vercel.com) → **Add New Project** → pilih repository `prakyuks`.
+1. Buka [vercel.com](https://vercel.com) → **Add New Project** → pilih repository `PrakYuks`.
 2. Atur **Root Directory** ke **`backend`**.
 3. Masukkan **Environment Variables** berikut:
    - `MIDTRANS_SERVER_KEY` = `SB-Mid-server-...` (dari Midtrans Sandbox → *Settings → Access Keys → General Credentials*)
