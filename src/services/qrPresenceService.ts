@@ -1,3 +1,19 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 3: ROTASI TOKEN QR DINAMIS (60 DETIK)]
+ * Peran File     : Menghasilkan & merotasi token QR presensi di subkoleksi terpisah
+ *                  sessions/{sid}/qr_token/current agar praktikan tidak bisa mengintip token.
+ * Terhubung ke   : Layar QR Asprak (src/app/asisten/session/[sessionId]/qr.tsx),
+ *                  Scanner Praktikan (src/app/praktikan/qr-scan/[sessionId].tsx).
+ * Alur Utama     :
+ *   1. Asprak memanggil rotateSessionQrToken() tiap 60 detik.
+ *   2. Token lama disimpan di previous_token sebagai masa tenggang 30 detik (grace window)
+ *      supaya praktikan yang memindai tepat saat QR berganti tidak gagal scan.
+ *   3. Saat sesi ditutup, clearSessionQrToken() menghapus token aktif.
+ * Poin Dosen     : Validasi token QR dilakukan langsung oleh firestore.rules (isValidQrToken),
+ *                  termasuk batas kedaluwarsa 75 detik (token aktif) / 30 detik (previous_token).
+ * ============================================================================
+ */
 // src/services/qrPresenceService.ts
 import {
   deleteDoc,

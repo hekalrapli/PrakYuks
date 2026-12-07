@@ -1,3 +1,18 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 6: BULK INSERT CSV & STAGING REVIEW (ASLAB)]
+ * Peran File     : Validasi per baris & batch commit terpisah untuk 3 jenis impor CSV:
+ *                  (1) Lab Praktikum (practicums), (2) Praktikan (studentIds),
+ *                  dan (3) Asprak (assistantIds).
+ * Alur Utama     :
+ *   1. Parser CSV (src/lib/bulk-parser.ts) mengubah file menjadi list staging yang bisa
+ *      diedit, dipilih accept/deny per baris oleh Aslab sebelum disimpan.
+ *   2. validateBulkLabRows() / validateBulkMemberRows() memverifikasi kolom, duplikasi,
+ *      serta lookup akun user (konkurensi 8 + cache).
+ *   3. commitBulkLabs() / commitBulkMembers() memecah writeBatch per 400 dokumen
+ *      (BULK_WRITE_BATCH_LIMIT, aman di bawah batas Firestore 500 operasi/batch).
+ * ============================================================================
+ */
 import {
   collection,
   doc,

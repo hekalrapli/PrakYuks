@@ -1,3 +1,18 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 3: ENGINE GEOLOCATION & RUMUS HAVERSINE]
+ * Peran File     : Mengelola izin lokasi, cek GPS aktif, ambil koordinat live (expo-location),
+ *                  dan menghitung jarak meter ke titik lab via calculateHaversineDistance().
+ * Terhubung ke   : src/app/praktikan/presence/[sessionId].tsx, use-device-position.ts, Maps.
+ * Alur Utama     :
+ *   1. Cek izin foreground (getLocationPermissionState / requestLocationPermission).
+ *   2. Cek layanan GPS perangkat (isLocationServicesEnabled); jika mati lempar LocationServiceError.
+ *   3. Hitung jarak bola bumi (jari-jari 6.371.000 m) antara GPS HP & koordinat lab -> meter.
+ *   4. isWithinRadius(jarak, radius_meter) menentukan apakah praktikan berada di dalam geofence.
+ * Poin Dosen     : Error lokasi dibedakan berdasarkan kode (permission-denied, services-disabled,
+ *                  timeout) agar UI bisa menampilkan tombol "Buka Pengaturan" yang sesuai.
+ * ============================================================================
+ */
 // src/services/locationService.ts
 import * as Location from 'expo-location';
 import { Linking, Platform } from 'react-native';

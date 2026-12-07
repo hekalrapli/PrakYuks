@@ -1,3 +1,13 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: EVENT-DRIVEN PUSH DISPATCHER (CLIENT)]
+ * Peran File     : Mengirim notifikasi push berbasis peristiwa ke Expo Push API (batch per 100
+ *                  token, timeout 10s, retry per-pesan jika HTTP 400 lintas build) sekaligus
+ *                  menyimpan salinan ke kotak masuk users/{uid}/notifications.
+ * Event Terdaftar: session_created, session_opened, schedule_modified, leave_submitted,
+ *                  leave_decision (tanpa bocorkan reviewNote sebelum diklik), fine_created.
+ * ============================================================================
+ */
 // src/services/pushDispatcher.ts
 import { doc, getDoc } from 'firebase/firestore';
 

@@ -1,3 +1,13 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 2: PARSER TANGGAL & STATUS EFEKTIF SESI]
+ * Peran File     : Utilitas parsing berbagai format tanggal/jam sesi (ISO, DMY, teks ID)
+ *                  serta penentuan getEffectiveSessionStatus() & isSessionOverdue().
+ * Poin Dosen     : Jika sesi masih berstatus upcoming/open di DB tapi tanggalnya sudah
+ *                  lewat dari hari ini, getEffectiveSessionStatus() langsung mengembalikan
+ *                  'closed' agar UI konsisten sebelum autoCloseOverdueSessions() selesai.
+ * ============================================================================
+ */
 import type { Session, SessionStatus } from '../types/attendance';
 
 const MONTHS: Record<string, number> = {

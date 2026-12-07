@@ -1,3 +1,22 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 2: JADWAL, CEK BENTROK & AUTO-CLOSE SESI]
+ * Peran File     : Layanan utama listener praktikum/sesi per peran, CRUD sesi,
+ *                  buka/tutup sesi, deteksi bentrok jadwal lintas praktikum, & auto-close.
+ * Terhubung ke   : src/hooks/use-practicum-feed.ts, src/app/asisten/session/form.tsx,
+ *                  src/components/attendance/session-detail.tsx.
+ * Alur Utama     :
+ *   1. findConflictingSession() menjalankan collectionGroup(db, 'sessions') filter
+ *      where('date', '==', date) (limit 100) untuk mendeteksi overlap jam pada lab_id
+ *      atau nama ruang yang sama lintas praktikum & lintas Asprak.
+ *   2. createSession() & updateSession() memanggil cek bentrok dulu; jika aman baru
+ *      menulis Firestore dan memicu notifySessionCreated / notifyScheduleModified.
+ *   3. openSession() / closeSession() mengubah status sesi & mengirim notifySessionOpened.
+ *   4. autoCloseOverdueSessions() menutup sesi upcoming/open yang tanggalnya < hari ini.
+ * Poin Dosen     : Kenapa cek bentrok aman meski lintas Asprak? Karena rule collection-group
+ *                  hanya membuka list dokumen sessions (tanpa mengekspos studentIds praktikum).
+ * ============================================================================
+ */
 // src/services/scheduleService.ts
 import {
   addDoc,
@@ -791,6 +810,7 @@ export async function findConflictingSession(params: {
   const candidateLabId = params.lab_id?.trim() ?? '';
   const candidateRoomNorm = normalizeRoomName(params.room);
 
+  // [ALUR CEK BENTROK 1] Query collectionGroup('sessions') lintas semua praktikum & Asprak pada tanggal yang sama.
   let snapshot;
   try {
     snapshot = await getDocs(
@@ -863,10 +883,12 @@ export async function findConflictingSession(params: {
       continue;
     }
 
+    // [ALUR CEK BENTROK 2] Formula overlap interval waktu: [A_start, A_end) bentrok [B_start, B_end) jika A_start < B_end && B_start < A_end.
     if (!(candidateStart < existingEnd && existingStart < candidateEnd)) {
       continue;
     }
 
+    // [ALUR CEK BENTROK 3] Bentrok valid bila lab_id sama ATAU nama ruangan (dinormalisasi) sama.
     const existingLabId = resolveSessionLabId(data);
     const existingRoomRaw = typeof data.room === 'string' ? data.room.trim() : '';
     const existingRoomNorm = normalizeRoomName(existingRoomRaw);

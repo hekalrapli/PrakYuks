@@ -1,3 +1,19 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: LOGIKA TRANSAKSI & UPDATE ATOMIK FIRESTORE]
+ * Peran File     : Inti pemrosesan pembayaran di sisi backend (createPaymentTransactionForFine,
+ *                  applyVerifiedMidtransUpdate, syncOrderStatusWithMidtrans).
+ * Alur Utama     :
+ *   1. Validasi kepemilikan fine.praktikanId === callerUid & status belum success.
+ *   2. Baca amount asli dari Firestore -> buat order Snap Midtrans -> simpan paymentTransactions.
+ *   3. Saat webhook/Status API masuk: jalankan db.runTransaction() (atomik & idempoten):
+ *      - Validasi grossAmount cocok dengan tagihan asli.
+ *      - Tidak pernah menurunkan transaksi yang sudah success.
+ *      - Update paymentTransactions & fines ke success/failed.
+ *      - ATURAN INTEGRITAS: TIDAK PERNAH menyentuh/mengubah dokumen attendance/{uid}.
+ *   4. Jika baru mencapai status final (success/failed), kirim push notif ke Praktikan & Aslab.
+ * ============================================================================
+ */
 import { FieldValue } from 'firebase-admin/firestore';
 
 import { getAdminDb } from './firebaseAdmin';
@@ -60,17 +76,20 @@ export async function createPaymentTransactionForFine(params: {
     throw new HttpError(404, 'Tagihan denda tidak ditemukan.');
   }
 
+  // [KEAMANAN 1] Pastikan pemanggil adalah pemilik sah tagihan denda (cegah bayar/baca tagihan orang lain).
   const fineData = fineSnap.data() ?? {};
   const praktikanId = String(fineData.praktikanId ?? '');
   if (praktikanId !== params.callerUid) {
     throw new HttpError(403, 'Anda tidak memiliki akses ke tagihan denda ini.');
   }
 
+  // [KEAMANAN 2] Tolak pembayaran ganda bila status tagihan sudah lunas (`success`).
   const currentStatus = String(fineData.status ?? 'unpaid');
   if (currentStatus === 'success') {
     throw new HttpError(409, 'Tagihan denda ini sudah lunas.');
   }
 
+  // [KEAMANAN 3] Nominal gross_amount diambil 100% dari Firestore server-side, BUKAN dari body request klien!
   const amount = Math.round(Number(fineData.amount ?? 0));
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new HttpError(400, 'Nominal tagihan denda tidak valid untuk dibayar.');
@@ -199,6 +218,7 @@ export async function applyVerifiedMidtransUpdate(params: {
     amount: number;
   } | null = null;
 
+  // [ALUR ATOMIK] Jalankan Firestore Transaction agar update paymentTransactions + fines anti race-condition & idempoten.
   const outcome = await db.runTransaction(async (tx) => {
     const txSnap = await tx.get(txRef);
     if (!txSnap.exists) {
@@ -210,6 +230,7 @@ export async function applyVerifiedMidtransUpdate(params: {
     const expectedAmount = Math.round(Number(txData.amount ?? 0));
     const currentTxStatus = String(txData.status ?? 'pending') as AppPaymentStatus;
 
+    // [KEAMANAN] Verifikasi gross_amount dari Midtrans cocok persis dengan nominal tagihan asli di Firestore.
     if (params.grossAmount !== undefined) {
       const incomingAmount = Math.round(Number(params.grossAmount));
       if (

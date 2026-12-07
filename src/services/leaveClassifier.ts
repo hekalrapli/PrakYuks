@@ -1,3 +1,13 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 5: ADAPTER KLASIFIKASI AI (2 LAPIS)]
+ * Peran File     : Menggabungkan analyzeIzinReason() (kategori utama alasan izin) dan
+ *                  model-edom LinearSVC on-device (sinyal sentimen sekunder sentiment).
+ * Poin Dosen     : Kenapa tidak model-edom saja? Karena kosakata model-edom dilatih dari
+ *                  ulasan dosen EDOM sehingga kata seperti "sakit"/"dirawat" tidak dikenal;
+ *                  kombinasi 2 lapis menjaga akurasi sekaligus tetap menjalankan LinearSVC.
+ * ============================================================================
+ */
 // src/services/leaveClassifier.ts
 import { LeaveClassification } from '../types/attendance';
 import {

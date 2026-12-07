@@ -1,3 +1,15 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: CORE FCM PUSH & PEMBERSIHAN TRAY ANDROID]
+ * Peran File     : Mengelola izin notifikasi, channel Android (default), registrasi/hapus
+ *                  Expo Push Token (users/{uid}.fcm_tokens), listener foreground & tap,
+ *                  serta pembersihan tray notifikasi OS saat notifikasi dibaca di aplikasi.
+ * Poin Dosen     : Pada Android 11 (Samsung One UI), notifikasi FCM background dibungkus grup
+ *                  (foreign_notifications + ringkasan ranker_group). dismissPresentedNotificationsMatching
+ *                  mencocokkan payload maupun judul/isi teks, dan memanggil dismissAllNotificationsAsync()
+ *                  saat sisa belum dibaca = 0 agar grup notifikasi di tray ikut hilang bersih.
+ * ============================================================================
+ */
 // src/services/notificationService.ts
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';

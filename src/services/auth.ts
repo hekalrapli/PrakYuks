@@ -1,3 +1,21 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 1: LOGIN, REGISTRASI & KODE UNDANGAN]
+ * Peran File     : Menangani loginUser, registerUser, dan logoutUser ke Firebase Auth
+ *                  serta menulis dokumen profil awal users/{uid} di Firestore.
+ * Terhubung ke   : src/store/auth-context.tsx, src/app/(auth)/login.tsx, register.tsx.
+ * Alur Utama     :
+ *   1. registerUser() membuat akun di Firebase Auth (createUserWithEmailAndPassword).
+ *   2. Menyimpan dokumen users/{uid} berisi name, identifier, email, role, createdAt,
+ *      dan inviteCode (khusus Asprak/Aslab).
+ *   3. Firestore Security Rules mencocokkan inviteCode dengan config/registration
+ *      (asistenCode / aslabCode) langsung di server Firebase.
+ *   4. ROLLBACK AMAN: jika write Firestore ditolak (kode undangan salah), akun Auth baru
+ *      langsung dihapus via deleteUser() agar tidak meninggalkan akun yatim (orphan).
+ * Poin Dosen     : Klien tidak bisa membaca config/registration (allow read: if false);
+ *                  hanya Security Rules yang membacanya via get(...) saat validasi daftar.
+ * ============================================================================
+ */
 import {
   createUserWithEmailAndPassword,
   deleteUser,
@@ -119,6 +137,7 @@ export async function registerUser(input: RegisterInput): Promise<UserProfile> {
   };
 
   try {
+    // [ALUR 2] Tulis users/{uid} + inviteCode; Firestore Rules yang memvalidasi kode di server.
     await setDoc(doc(db, 'users', profile.uid), {
       name: profile.name,
       identifier: profile.identifier,
@@ -131,6 +150,7 @@ export async function registerUser(input: RegisterInput): Promise<UserProfile> {
         : {}),
     });
   } catch (error) {
+    // [KEAMANAN ROLLBACK] Jika Firestore menolak (kode salah), hapus akun Firebase Auth agar tidak orphan.
     await deleteUser(credential.user).catch(() => undefined);
     throw new Error(mapProfileError(error, profile.role));
   }

@@ -1,3 +1,14 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 2: FILTER, GRUP TANGGAL & HIGHLIGHT JADWAL]
+ * Peran File     : Logika murni (pure functions) untuk menyaring jadwal berdasarkan tab status
+ *                  (Aktif/Selesai/Semua), praktikum, dan rentang tanggal (Hari ini, 7 Hari,
+ *                  30 Hari, Semua tanggal, Custom), serta mengelompokkan sesi per hari.
+ * Terhubung ke   : Layar Jadwal Praktikan & Asprak (schedule-list.tsx).
+ * Poin Dosen     : Memisahkan logika filter ke src/lib/ agar UI tetap ringan, mudah dites,
+ *                  dan tidak melakukan query ulang ke Firestore setiap filter diubah.
+ * ============================================================================
+ */
 import type { Practicum, Session } from '@/types/attendance';
 import {
   compareSessions,

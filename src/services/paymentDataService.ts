@@ -1,3 +1,12 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: LISTENER REAL-TIME DENDA & TRANSAKSI]
+ * Peran File     : Menyediakan listener onSnapshot untuk koleksi fines dan
+ *                  paymentTransactions baik untuk Praktikan (milik sendiri) maupun Aslab (semua).
+ * Poin Dosen     : Saat backend memperbarui status tagihan dari webhook Midtrans, UI aplikasi
+ *                  otomatis berubah ke "Lunas" secara real-time tanpa perlu refresh manual.
+ * ============================================================================
+ */
 // src/services/paymentDataService.ts
 import {
   collection,

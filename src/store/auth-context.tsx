@@ -1,3 +1,20 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 1: AUTENTIKASI & SESI PENGGUNA]
+ * Peran File     : Context global (AuthProvider, useAuth) yang menjaga status
+ *                  login Firebase Auth dan profil real-time users/{uid}.
+ * Terhubung ke   : src/app/_layout.tsx (root), src/services/auth.ts,
+ *                  src/services/notificationService.ts.
+ * Alur Utama     :
+ *   1. onAuthStateChanged(auth) memantau login/logout & memulihkan sesi dari AsyncStorage.
+ *   2. Saat user login, membuka onSnapshot(doc(db, 'users', uid)) untuk baca role
+ *      (praktikan / asisten / aslab) secara real-time.
+ *   3. Memanggil registerUserPushNotifications(uid) untuk simpan fcm_tokens.
+ *   4. Saat logout(), menghapus push token dulu (unregisterUserPushToken) lalu signOut.
+ * Poin Dosen     : Kenapa sesi tetap aktif saat aplikasi ditutup? Karena Firebase Auth
+ *                  memakai getReactNativePersistence(AsyncStorage) di src/services/firebase.ts.
+ * ============================================================================
+ */
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
 import React, {

@@ -1,3 +1,17 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: CLIENT REST API PEMBAYARAN (MOBILE)]
+ * Peran File     : Satu-satunya jembatan HTTP dari aplikasi mobile ke Backend Vercel
+ *                  (EXPO_PUBLIC_PAYMENT_API_URL), tanpa menyimpan secret key Midtrans di HP.
+ * Alur Utama     :
+ *   1. Ambil Firebase ID Token aktif (auth.currentUser.getIdToken()) -> header Authorization: Bearer.
+ *   2. createFinePaymentTransaction(fineId) -> POST /api/payments/create-transaction (kirim fineId saja!).
+ *   3. verifyPaymentOrderStatus(orderId) -> GET /api/payments/status/:orderId (fallback cek status).
+ *   4. Dilengkapi AbortController timeout 20 detik & pemetaan error jaringan yang ramah pengguna.
+ * Poin Dosen     : Kenapa hanya kirim fineId dan bukan nominal amount? Agar praktikan tidak
+ *                  bisa memanipulasi harga tagihan lewat request yang dimodifikasi.
+ * ============================================================================
+ */
 // src/services/paymentApi.ts
 import type { PaymentTransactionStatus } from '@/types/attendance';
 import { auth } from './firebase';

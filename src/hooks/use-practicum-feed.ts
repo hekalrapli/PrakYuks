@@ -1,3 +1,16 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 2: HOOK FEED JADWAL REAL-TIME]
+ * Peran File     : Hook tunggal (usePracticumFeed) yang memasok daftar praktikum & sesi
+ *                  sesuai peran (praktikan, asisten, aslab) secara real-time.
+ * Terhubung ke   : Tab Jadwal Praktikan/Asprak, Form Sesi, dan Peta Laboratorium.
+ * Alur Utama     :
+ *   1. Subscribe daftar practicums sesuai peran via scheduleService.
+ *   2. Untuk setiap practicumId, buka listener subscribePracticumSessions secara paralel.
+ *   3. Gabungkan dan urutkan seluruh sesi dengan compareSessions().
+ *   4. Jika peran asisten, panggil autoCloseOverdueSessions() untuk sesi lewat tanggal.
+ * ============================================================================
+ */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { compareSessions } from '../lib/session-date';

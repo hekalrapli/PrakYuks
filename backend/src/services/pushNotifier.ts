@@ -1,3 +1,11 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: PUSH NOTIFIKASI PEMBAYARAN (BACKEND)]
+ * Peran File     : Dipanggil oleh paymentProcessor.ts setelah verifikasi pembayaran Midtrans
+ *                  final (success/failed). Mengirim push notification & menyimpan salinan
+ *                  kotak masuk secara terpisah ke Praktikan DAN Aslab pengelola.
+ * ============================================================================
+ */
 import { FieldValue } from 'firebase-admin/firestore';
 
 import { getAdminDb } from './firebaseAdmin';

@@ -1,3 +1,12 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 6: TRANSFER ANGGOTA & PENANGGUNG JAWAB LAB (ASLAB)]
+ * Peran File     : Memindahkan praktikan (studentIds) atau asprak (assistantIds) antar
+ *                  Lab Praktikum secara atomik lewat writeBatch (transferLabMembers), serta
+ *                  mengalihkan penanggung jawab Aslab (reassignLabManager mengubah
+ *                  managedByAslabId) tanpa memindahkan jadwal/subkoleksi sessions.
+ * ============================================================================
+ */
 import {
   collection,
   doc,

@@ -1,3 +1,14 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 6: AGREGASI DASHBOARD OPERASIONAL & KEUANGAN ASLAB]
+ * Peran File     : Membangun snapshot metrik Dashboard Aslab (buildDashboardSnapshot) dengan
+ *                  filter periode Hari ini, Minggu ini, dan Bulan ini (getPeriodBounds).
+ * Alur Utama     :
+ *   1. Menggabungkan data laboratorium, practicums, sessions, fines, & paymentTransactions.
+ *   2. Menghitung jumlah lab, praktikan unik, status tiap lab (Berlangsung / Akan Datang / Kosong),
+ *      sesi melewati jam selesai, riwayat kegiatan, dan total denda lunas vs belum lunas.
+ * ============================================================================
+ */
 import {
   collection,
   getDocs,

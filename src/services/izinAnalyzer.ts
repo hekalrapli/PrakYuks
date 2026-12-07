@@ -1,3 +1,13 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 5: LAYER 1 AI — ANALYZER ALASAN IZIN]
+ * Peran File     : Menganalisis teks alasan izin secara on-device menggunakan kamus kata kunci
+ *                  berbobot untuk mengklasifikasikan kualitas alasan: positif (kuat/darurat),
+ *                  netral (umum/ambigu), atau negatif (indikasi menghindar/bolos).
+ * Poin Dosen     : Hasil AI bersifat HANYA informasi pendukung ("Prediksi otomatis, bukan
+ *                  keputusan") — tidak ada satu pun baris kode yang otomatis memutus izin.
+ * ============================================================================
+ */
 // src/services/izinAnalyzer.ts
 //
 // Analisis alasan izin berbasis aturan kata kunci (rule-based NLP).

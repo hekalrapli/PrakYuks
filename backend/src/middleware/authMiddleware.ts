@@ -1,3 +1,12 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: MIDDLEWARE VERIFIKASI FIREBASE ID TOKEN]
+ * Peran File     : Memverifikasi header Authorization: Bearer <idToken> di sisi server
+ *                  menggunakan Firebase Admin SDK (getAdminAuth().verifyIdToken()).
+ * Poin Dosen     : Menjamin hanya pengguna yang benar-benar terautentikasi (UID valid) yang
+ *                  dapat membuat transaksi atau mengecek status order miliknya (401 jika gagal).
+ * ============================================================================
+ */
 import type { NextFunction, Request, Response } from 'express';
 
 import { getAdminAuth } from '../services/firebaseAdmin';

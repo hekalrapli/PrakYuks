@@ -1,3 +1,21 @@
+// ============================================================================
+// [PANDUAN BELAJAR 1-ON-1 — DOMAIN 1: KEAMANAN DATA & ROLE GUARD SERVER-SIDE]
+// Peran File     : Aturan keamanan Cloud Firestore yang dieksekusi di server Firebase.
+//                  Menjamin hak akses tidak hanya dibatasi di UI, tetapi juga di level DB.
+// Poin Kunci     :
+//   - config/registration   : allow read, write: if false (kode undangan rahasia).
+//   - users/{uid}           : peran & identitas terkunci permanen setelah registrasi;
+//                             pemilik hanya boleh ubah name & fcm_tokens (maks 5 token).
+//   - sessions/{sid}        : hanya Asprak pengampu (isPengampu); transisi status satu arah
+//                             upcoming -> open -> closed; collection-group /{path=**}/sessions
+//                             hanya mengizinkan list limit<=100 bagi Asprak/Aslab untuk cek bentrok.
+//   - attendance/{uid}      : ID dokumen = UID praktikan (anti-duplikasi); hasBlockingLeave()
+//                             menolak presensi bila praktikan punya izin pending/approved.
+//   - leaveRequests/{uid}   : ditolak jika !exists(.../attendance/$(uid)) tidak terpenuhi.
+//   - leaveClassifications  : hanya Asprak pengampu yang boleh membaca/menulis hasil AI.
+//   - fines & paymentTransactions : praktikan/aslab hanya baca; status lunas hanya diubah
+//                             oleh Backend Vercel menggunakan Firebase Admin SDK.
+// ============================================================================
 rules_version = '2';
 
 service cloud.firestore {

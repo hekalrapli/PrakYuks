@@ -1,3 +1,11 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: KOTAK MASUK NOTIFIKASI IN-APP]
+ * Peran File     : Menyimpan & menyinkronkan riwayat notifikasi di users/{uid}/notifications
+ *                  agar pemberitahuan tetap terbaca walau pengguna sedang logout/offline,
+ *                  serta markMatchingInboxNotificationsAsRead() saat notifikasi OS diketuk.
+ * ============================================================================
+ */
 // src/services/inboxNotificationService.ts
 import {
   addDoc,

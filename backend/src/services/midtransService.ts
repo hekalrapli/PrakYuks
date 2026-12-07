@@ -1,3 +1,15 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: INTEGRASI MIDTRANS SNAP & VERIFIKASI SHA-512]
+ * Peran File     : Berkomunikasi langsung dengan Midtrans Sandbox menggunakan Server Key
+ *                  (Basic Auth) dan memverifikasi keaslian webhook via SHA-512.
+ * Poin Keamanan  :
+ *   - verifyMidtransWebhookSignature() menghitung SHA-512(order_id + status_code + gross_amount + SecretKey)
+ *     dan membandingkannya memakai crypto.timingSafeEqual() (mencegah timing attack).
+ *   - mapMidtransStatus() memetakan status Midtrans (settlement, capture, expire,
+ *     deny, cancel, pending) ke 3 status standar aplikasi: pending | success | failed.
+ * ============================================================================
+ */
 import crypto from 'node:crypto';
 
 import { getBackendEnv } from '../config/env';
@@ -150,6 +162,7 @@ export function verifyMidtransWebhookSignature(
     return false;
   }
 
+  // [KEAMANAN] Hitung SHA-512(order_id + status_code + gross_amount + SecretKey) dan bandingkan constant-time (timingSafeEqual).
   return candidateKeys.some((secretKey) => {
     const expected = crypto
       .createHash('sha512')

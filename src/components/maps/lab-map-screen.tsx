@@ -1,3 +1,16 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 4: LAYAR PETA & BOTTOM SHEET AKTIVITAS LAB]
+ * Peran File     : Menghubungkan LabMapView, daftar laboratorium, posisi GPS live,
+ *                  dan usePracticumFeed untuk menampilkan aktivitas praktikum per lab.
+ * Alur Utama     :
+ *   1. Ambil seluruh lab (useLaboratories) + sesi real-time (usePracticumFeed).
+ *   2. Saat pengguna mengetuk marker lab, buka bottom sheet menampilkan:
+ *      - Sesi yang sedang berlangsung (open / jam sekarang di rentang sesi).
+ *      - Sesi berikutnya yang akan datang + tombol "Lihat detail sesi".
+ *   3. Perubahan status sesi oleh Asprak langsung memperbarui badge di sheet secara live.
+ * ============================================================================
+ */
 // src/components/maps/lab-map-screen.tsx
 import { useCallback, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';

@@ -1,3 +1,13 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 6: CRUD RUANG LABORATORIUM FISIK (ASLAB)]
+ * Peran File     : Validasi & CRUD koleksi laboratorium/{labId} untuk ruang fisik lab
+ *                  (nama, gedung, koordinat GPS latitude/longitude, radius_meter 1-1000 m).
+ *                  Catatan: kebijakan denda & toleransi telat kini diatur per kelas
+ *                  praktikum di practicumService.ts (practicums/{pid}).
+ * Terhubung ke   : src/app/aslab/(tabs)/labs.tsx, src/app/aslab/labs/form.tsx, [labId].tsx.
+ * ============================================================================
+ */
 // src/services/labService.ts
 import {
   addDoc,

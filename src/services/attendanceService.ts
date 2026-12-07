@@ -1,3 +1,21 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 3: PENCATATAN PRESENSI & DENDA OTOMATIS]
+ * Peran File     : Menangani recordAttendance (GPS/QR oleh Praktikan),
+ *                  recordManualAttendanceByAsprak, dan listener rekap/riwayat kehadiran.
+ * Terhubung ke   : Layar Presensi, QR Scan, Rekap Asprak, dan Riwayat Praktikan.
+ * Alur Utama     :
+ *   1. Validasi sesi ada & berstatus open (serta belum lewat tanggal).
+ *   2. Cek mutual exclusion: tolak jika praktikan punya izin pending/approved di leaveRequests/{uid}.
+ *   3. Cek anti-duplikasi: dokumen kehadiran memakai ID = UID (attendance/{uid}); jika sudah ada -> tolak.
+ *   4. Hitung keterlambatan (calculateLateness) terhadap startTime + grace_period_minutes.
+ *   5. Tulis dokumen attendance/{uid} (termasuk audit distance_meter, device_lat/lng, is_late).
+ *   6. Jika terlambat & nominal denda > 0: buat 1 tagihan deterministik fines/{sessionId_uid}
+ *      dan kirim push notification notifyFineCreated.
+ * Poin Dosen     : Menggunakan docId = uid pada attendance & sessionId_uid pada fines
+ *                  menjamin tidak mungkin ada duplikat kehadiran maupun denda ganda per sesi.
+ * ============================================================================
+ */
 // src/services/attendanceService.ts
 import {
   collection,
@@ -334,7 +352,7 @@ export async function recordAttendance(params: {
   } = params;
 
   try {
-    // 1. Cek apakah ada izin yang masih menunggu (pending) atau sudah disetujui (approved)
+    // [ALUR 1 — MUTUAL EXCLUSION] Cek apakah ada izin pending/approved; presensi ditolak agar tidak bentrok status.
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const leaveSnap = await getDoc(leaveDocRef);
     const leaveStatus = leaveSnap.exists() ? leaveSnap.data()?.status : undefined;
@@ -345,14 +363,14 @@ export async function recordAttendance(params: {
       throw new Error('Anda tidak dapat melakukan presensi selama pengajuan izin menunggu keputusan asisten. Tunggu keputusan asisten atau batalkan izin terlebih dahulu.');
     }
 
-    // 2. Cek apakah dokumen presensi sudah ada
+    // [ALUR 2 — ANTI-DUPLIKASI] Doc ID = praktikanId (attendance/{uid}), sehingga 1 praktikan maksimal punya 1 presensi/sesi.
     const attendanceDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'attendance', praktikanId);
     const existingSnap = await getDoc(attendanceDocRef);
     if (existingSnap.exists()) {
       throw new Error('Kehadiran sudah dicatat sebelumnya untuk sesi ini.');
     }
 
-    // 3. Ambil kebijakan toleransi keterlambatan & nominal denda sesi/lab
+    // [ALUR 3 — HITUNG KETERLAMBATAN] Bandingkan waktu sekarang vs startTime + gracePeriodMinutes (default 15 menit).
     const policy = await resolveSessionFinePolicy(practicumId, sessionId);
     const now = new Date();
     const lateness = calculateLateness({
@@ -386,6 +404,7 @@ export async function recordAttendance(params: {
       payload.is_location_verified = geofence.isLocationVerified;
     }
 
+    // [ALUR 4 — WRITE BATCH ATOMIK] Tulis attendance/{uid} + (bila terlambat & denda > 0) fines/{sessionId_uid} sekaligus.
     const batch = writeBatch(db);
     batch.set(attendanceDocRef, payload);
 

@@ -1,3 +1,13 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 7: ROUTER EXPRESS BACKEND PEMBAYARAN (VERCEL)]
+ * Peran File     : Mendefinisikan 4 endpoint REST API pembayaran Midtrans Sandbox:
+ *   1. GET  /api/health                      -> cek status server & mode sandbox (publik).
+ *   2. POST /api/payments/create-transaction -> buat transaksi Midtrans Snap (Bearer Firebase Token).
+ *   3. POST /api/payments/webhook            -> terima callback Midtrans & verifikasi SHA-512.
+ *   4. GET  /api/payments/status/:orderId    -> verifikasi server-to-server ke Midtrans Status API.
+ * ============================================================================
+ */
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 

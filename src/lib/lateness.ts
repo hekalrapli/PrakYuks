@@ -1,3 +1,12 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 3 & 7: KALKULASI KETERLAMBATAN & ID DENDA]
+ * Peran File     : Menghitung apakah waktu presensi melewati startTime + gracePeriodMinutes
+ *                  (calculateLateness) dan membentuk ID denda deterministik (getDeterministicFineId).
+ * Poin Dosen     : Jika praktikan hadir tepat di batas akhir toleransi (recordedAt <= deadline),
+ *                  masih dianggap TEPAT WAKTU (bebas denda). Hanya lewat batas yang kena denda tetap.
+ * ============================================================================
+ */
 // src/lib/lateness.ts
 import type { PunctualityStatus } from '../types/attendance';
 import { parseSessionDate, parseSessionTimeMinutes } from './session-date';

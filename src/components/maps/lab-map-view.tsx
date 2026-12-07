@@ -1,3 +1,17 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 4: KOMPONEN PETA OPENSTREETMAP (WEBVIEW)]
+ * Peran File     : Merender peta interaktif Leaflet + tile OpenStreetMap di dalam WebView
+ *                  (Android/iOS) tanpa membutuhkan Google Maps API Key.
+ * Alur Utama     :
+ *   1. Menyuntikkan HTML Leaflet berisi seluruh marker lab, lingkaran radius geofence,
+ *      dan titik biru lokasi GPS pengguna secara live.
+ *   2. Komunikasi dua arah: React Native -> WebView via injectJavaScript (update marker/fokus);
+ *      WebView -> React Native via onMessage (ketika marker lab diketuk pengguna).
+ * Poin Dosen     : Kenapa pakai OSM WebView bukan react-native-maps? Bebas biaya API Key
+ *                  Google Cloud, ringan, dan konsisten tampil di semua perangkat Android.
+ * ============================================================================
+ */
 // src/components/maps/lab-map-view.tsx
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState } from 'react';

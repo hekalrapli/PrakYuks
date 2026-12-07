@@ -1,3 +1,17 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 3: LAYAR KHUSUS PRESENSI (GPS & QR)]
+ * Peran File     : Halaman presensi terpisah dari detail sesi dengan 2 mode: Lokasi (GPS)
+ *                  dan Pindai QR.
+ * Alur Utama     :
+ *   1. Subscribe detail sesi, laboratorium terkait, posisi GPS live, kehadiran, dan status izin.
+ *   2. Jika izin berstatus pending/approved, tombol presensi dikunci & diarahkan ke tab Izin.
+ *   3. Pada mode GPS, hitung jarak live Haversine vs radius_meter; tombol hanya aktif jika
+ *      sesi open dan jarak <= radius_meter.
+ *   4. Saat tombol ditekan, ambil ulang GPS segar (getCurrentCoordinates), validasi ulang
+ *      radius, lalu panggil recordAttendance().
+ * ============================================================================
+ */
 // src/app/praktikan/presence/[sessionId].tsx
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';

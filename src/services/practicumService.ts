@@ -1,3 +1,12 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 6: CRUD KELAS PRAKTIKUM & KEBIJAKAN DENDA (ASLAB)]
+ * Peran File     : Memisahkan entitas kelas praktikum (practicums/{pid}) dari ruang fisik
+ *                  lab (laboratorium/{labId}), termasuk kebijakan gracePeriodMinutes (0-120 mnt),
+ *                  lateFineAmount (Rp), penugasan Asprak (assistantIds), & peserta (studentIds).
+ * Terhubung ke   : src/app/aslab/practicums/form.tsx, [practicumId].tsx, use-practicums.ts.
+ * ============================================================================
+ */
 // src/services/practicumService.ts
 import {
   addDoc,

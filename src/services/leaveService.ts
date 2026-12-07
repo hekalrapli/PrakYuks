@@ -1,3 +1,22 @@
+/*
+ * ============================================================================
+ * [PANDUAN BELAJAR 1-ON-1 — DOMAIN 5: ALUR PENGAJUAN & PENINJAUAN IZIN]
+ * Peran File     : Menangani submitLeaveRequest, updateLeaveReason, cancelLeaveRequest,
+ *                  classifyLeaveRequest (oleh Asprak), decideLeaveRequest, & listener izin.
+ * Alur Utama     :
+ *   1. submitLeaveRequest() memastikan praktikan BELUM presensi di sesi tersebut, lalu
+ *      menulis dokumen leaveRequests/{uid} (status pending, TANPA field AI) & mengirim
+ *      push notification notifyLeaveSubmitted ke Asprak pengampu.
+ *   2. Saat Asprak membuka review izin, classifyLeaveRequest() menjalankan AI on-device
+ *      (classifyLeaveReason) & menyimpan hasilnya terpisah ke leaveClassifications/{uid}
+ *      (hanya bisa dibaca/ditulis Asprak via Security Rules agar praktikan tidak memalsukan).
+ *   3. Saat Asprak memutus via decideLeaveRequest(), status berubah ke approved/rejected
+ *      (penolakan wajib isi reviewNote), dan notifyLeaveDecision dikirim ke Praktikan.
+ * Poin Dosen     : Izin disetujui dicatat sebagai excused absence (bebas denda, tidak mengubah
+ *                  dokumen attendance menjadi Hadir). Listener praktikan pakai getDoc/doc-listener
+ *                  ("rules are not filters").
+ * ============================================================================
+ */
 // src/services/leaveService.ts
 import {
   collection,
