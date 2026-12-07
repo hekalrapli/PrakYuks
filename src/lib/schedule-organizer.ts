@@ -37,12 +37,14 @@ function matchesDateRange(
     return true;
   }
   const parsed = parseSessionDate(session.date);
+  // Sesi dengan format tanggal tak valid tetap diloloskan selain filter 'today' agar tidak hilang diam-diam dari daftar.
   if (!Number.isFinite(parsed)) {
     return range !== 'today';
   }
   if (range === 'today') {
     return parsed === todayMidnight;
   }
+  // Jendela 'week' (±7 hari) dan 'month' (±30 hari) dihitung simetris dari tengah malam hari ini agar mencakup agenda dekat maupun riwayat terbaru.
   const windowDays = range === 'week' ? 7 : 30;
   return Math.abs(parsed - todayMidnight) <= windowDays * DAY_MS;
 }
@@ -108,6 +110,7 @@ function matchesStatusFilter(
   filter: ScheduleStatusFilter,
   now: Date
 ): boolean {
+  // Gunakan status efektif (bukan status mentah DB) supaya sesi yang tanggalnya sudah lewat otomatis masuk ke tab Selesai.
   if (filter === 'active') {
     return isSessionActiveNow(session, now);
   }
@@ -121,6 +124,7 @@ function matchesDateFilter(session: Session, selectedDateMs: number | null): boo
   if (selectedDateMs === null) {
     return true;
   }
+  // Cocokkan langsung terhadap timestamp tengah malam tanggal yang dipilih pengguna pada kalender.
   return parseSessionDate(session.date) === selectedDateMs;
 }
 
@@ -129,6 +133,7 @@ function toSessionEpochMs(session: Session): number {
   if (!Number.isFinite(midnight)) {
     return Number.POSITIVE_INFINITY;
   }
+  // Gabungkan tanggal (00:00) + menit jam mulai untuk menghitung jarak waktu aktual terhadap jam sekarang.
   const minutes = parseSessionTimeMinutes(session.startTime);
   return Number.isFinite(minutes) ? midnight + minutes * 60_000 : midnight;
 }
@@ -139,6 +144,7 @@ function compareByProximityToNow(a: ScheduleRow, b: ScheduleRow, nowMs: number):
   const finiteA = Number.isFinite(timeA);
   const finiteB = Number.isFinite(timeB);
 
+  // Urutkan berdasarkan selisih absolut paling dekat ke waktu saat ini; sesi dengan tanggal/jam valid selalu didahulukan.
   if (finiteA && finiteB) {
     const diffA = Math.abs(timeA - nowMs);
     const diffB = Math.abs(timeB - nowMs);
@@ -162,13 +168,16 @@ export function pickHighlightRow(
   now = new Date()
 ): ScheduleRow | null {
   const nowMs = now.getTime();
+  // Saring hanya sesi yang masih aktif hari ini/mendatang agar sesi lewat tanggal tak pernah tampil sebagai kartu sorotan.
   const activeRows = rows.filter((row) => isSessionActiveNow(row.session, now));
 
+  // Prioritas 1: pilih sesi berstatus 'open' yang paling dekat dengan jam sekarang agar aksi presensi langsung terlihat di puncak layar.
   const openRows = activeRows.filter((row) => row.session.status === 'open');
   if (openRows.length > 0) {
     return [...openRows].sort((a, b) => compareByProximityToNow(a, b, nowMs))[0];
   }
 
+  // Prioritas 2: jika tidak ada sesi dibuka, sorot sesi 'upcoming' paling dekat secara kronologis.
   const upcomingRows = activeRows.filter((row) => row.session.status === 'upcoming');
   if (upcomingRows.length === 0) {
     return null;
@@ -181,6 +190,7 @@ function formatPracticumShortLabel(
   practicum: Practicum,
   hasDuplicateName: boolean
 ): string {
+  // Hapus awalan "Praktikum " agar chip filter ringkas di layar mobile; tambahkan nama kelas hanya bila ada nama mata kuliah kembar.
   const rawName = practicum.name.trim();
   const stripped = rawName.replace(/^praktikum\s+/i, '').trim();
   const baseName = stripped || rawName || 'Praktikum';
@@ -198,6 +208,7 @@ function buildPracticumOptions(
   selectedDateMs: number | null,
   now: Date
 ): SchedulePracticumOption[] {
+  // Hitung badge jumlah sesi tiap praktikum mengikuti filter status & tanggal yang sedang aktif.
   const counts = new Map<string, number>();
   rows.forEach((row) => {
     if (
@@ -208,12 +219,14 @@ function buildPracticumOptions(
     }
   });
 
+  // Deteksi nama praktikum duplikat (beda kelas) untuk menentukan apakah label chip perlu menyertakan suffix kelas.
   const normalizedNameCounts = new Map<string, number>();
   practicums.forEach((practicum) => {
     const key = practicum.name.trim().toLowerCase();
     normalizedNameCounts.set(key, (normalizedNameCounts.get(key) ?? 0) + 1);
   });
 
+  // Urutkan opsi chip berdasarkan nama lalu kelas sesuai locale Indonesia agar konsisten di seluruh layar.
   return [...practicums]
     .sort((a, b) => {
       const byName = a.name.localeCompare(b.name, 'id');
@@ -245,6 +258,7 @@ function buildDateIndicators(
       return;
     }
 
+    // Ambil status dengan prioritas tertinggi per tanggal (open > upcoming > closed) sebagai warna titik indikator di kalender.
     const candidate: ScheduleDateIndicator = isSessionActiveNow(row.session, now)
       ? row.session.status
       : 'closed';
@@ -277,6 +291,7 @@ function groupRowsIntoTimeSlots(
   rows: ScheduleRow[],
   preserveOrder = false
 ): ScheduleTimeSlot[] {
+  // Pertahankan urutan asli saat preserveOrder aktif (khusus section 'Sedang dibuka' yang sudah terurut berdasarkan kedekatan waktu).
   const orderedRows = preserveOrder
     ? rows
     : [...rows].sort((a, b) => compareSessions(a.session, b.session));
@@ -290,6 +305,7 @@ function groupRowsIntoTimeSlots(
     }
   >();
 
+  // Gabungkan sesi yang memiliki tanggal & jam mulai identik ke dalam satu slot waktu timeline.
   orderedRows.forEach((row) => {
     const startMinutes = parseSessionTimeMinutes(row.session.startTime);
     const startDisplay = normalizeClockDisplay(row.session.startTime);
@@ -310,6 +326,7 @@ function groupRowsIntoTimeSlots(
     }
   });
 
+  // Tampilkan sharedEndTime di header slot hanya jika seluruh sesi di dalamnya berakhir pada menit yang sama.
   const slots = Array.from(slotMap.entries()).map(([key, bucket]) => {
     const endMinutesSet = new Set(
       bucket.rows.map((row) => parseSessionTimeMinutes(row.session.endTime))
@@ -341,6 +358,7 @@ function groupRowsByDate(
     { timestamp: number; title: string; rawDate: string; rows: ScheduleRow[] }
   >();
 
+  // Kelompokkan sesi per hari kalender memakai kunci kanonis; promosikan string teks berhuruf (mis. "Senin, 26 Okt 2026") sebagai judul jika tersedia.
   rows.forEach((row) => {
     const key = getSessionDateGroupKey(row.session.date);
     const parsed = parseSessionDate(row.session.date);
@@ -362,6 +380,7 @@ function groupRowsByDate(
     }
   });
 
+  // Urutkan grup tanggal naik (agenda mendatang) atau turun (riwayat/selesai); tanggal yang tak bisa diparse selalu diletakkan paling akhir.
   const sortedBuckets = Array.from(buckets.entries()).sort(([keyA, a], [keyB, b]) => {
     const finiteA = Number.isFinite(a.timestamp);
     const finiteB = Number.isFinite(b.timestamp);
@@ -379,6 +398,7 @@ function groupRowsByDate(
     return keyA.localeCompare(keyB, 'id');
   });
 
+  // Bentuk objek section untuk SectionList sekaligus sub-grupkan sesi per slot jam mulai.
   return sortedBuckets.map(([key, bucket]) => ({
     key,
     title: bucket.title,
@@ -408,6 +428,7 @@ export function organizeSchedule(params: {
   const { practicums, rows, statusFilter } = params;
   const selectedDateMs = params.selectedDateMs ?? null;
   const dateRange = params.dateRange ?? 'all';
+  // Validasi selectedPracticumId terhadap daftar terbaru agar filter otomatis reset jika praktikum tersebut baru saja dihapus.
   const selectedPracticumId =
     params.selectedPracticumId &&
     practicums.some((item) => item.id === params.selectedPracticumId)
@@ -417,6 +438,7 @@ export function organizeSchedule(params: {
   const todayMidnight = getStartOfDayTimestamp(now);
   const nowMs = now.getTime();
 
+  // Langkah 1: Bangun opsi chip filter praktikum dan batasi data sesuai praktikum terpilih (client-side, tanpa re-query Firestore).
   const practicumOptions = buildPracticumOptions(
     practicums,
     rows,
@@ -429,8 +451,10 @@ export function organizeSchedule(params: {
     ? rows.filter((row) => row.practicum.id === selectedPracticumId)
     : rows;
 
+  // Titik kalender dihitung dari seluruh tanggal pada praktikum terpilih agar pengguna tetap melihat jadwal di hari lain saat memilih tanggal.
   const dateIndicators = buildDateIndicators(practicumScopedRows, now);
 
+  // Langkah 2: Saring berdasarkan tanggal kalender (jika dipilih) lalu hitung counter tab Aktif/Selesai/Semua.
   const dateAndPracticumRows = practicumScopedRows.filter((row) =>
     matchesDateFilter(row.session, selectedDateMs)
   );
@@ -448,6 +472,7 @@ export function organizeSchedule(params: {
     all: dateAndPracticumRows.length,
   };
 
+  // Langkah 3: Terapkan filter status lalu hitung counter & saring rentang tanggal (hanya bila mode tanggal spesifik tidak aktif).
   const statusScopedRows =
     statusFilter === 'active'
       ? activeRows
@@ -475,6 +500,7 @@ export function organizeSchedule(params: {
         )
       : statusScopedRows;
 
+  // Langkah 4: Pilih 1 kartu highlight utama (nonaktif di tab Selesai) dan keluarkan dari daftar bawah agar tidak tampil ganda.
   const highlight =
     statusFilter === 'closed' ? null : pickHighlightRow(filteredRows, now);
 
@@ -486,11 +512,13 @@ export function organizeSchedule(params: {
       )
     : filteredRows;
 
+  // Langkah 5: Susun section akhir sesuai konteks tab (Selesai: urut terbaru ke terlama; Aktif/Semua: Sedang dibuka -> Mendatang -> Lampau).
   let sections: ScheduleSection[];
 
   if (statusFilter === 'closed') {
     sections = groupRowsByDate(remainingRows, 'desc', now);
   } else {
+    // Sesi 'open' lain (selain yang sudah masuk highlight) dikumpulkan ke section teratas 'Sedang dibuka' agar tidak terlewat.
     const extraOpenRows = remainingRows
       .filter(
         (row) => row.session.status === 'open' && isSessionActiveNow(row.session, now)
@@ -501,6 +529,7 @@ export function organizeSchedule(params: {
       (row) => !(row.session.status === 'open' && isSessionActiveNow(row.session, now))
     );
 
+    // Pisahkan agenda hari ini/mendatang (urut naik) dari sesi lampau (urut turun) agar jadwal paling relevan selalu di atas.
     const todayAndFutureRows: ScheduleRow[] = [];
     const pastRows: ScheduleRow[] = [];
     const unparsedRows: ScheduleRow[] = [];

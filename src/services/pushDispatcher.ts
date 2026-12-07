@@ -74,6 +74,7 @@ interface ExpoPushApiResponse {
 async function resolveRecipientTokens(
   recipientUids: string[]
 ): Promise<{ tokens: string[]; skippedNoToken: number }> {
+  // Hapus spasi kosong dan duplikat UID agar tiap dokumen user hanya dibaca satu kali dari Firestore.
   const uniqueUids = Array.from(
     new Set(recipientUids.map((uid) => uid.trim()).filter(Boolean))
   );
@@ -82,6 +83,7 @@ async function resolveRecipientTokens(
     return { tokens: [], skippedNoToken: 0 };
   }
 
+  // Ambil seluruh dokumen penerima secara paralel agar kegagalan pada satu UID tidak menghentikan yang lain.
   const results = await Promise.allSettled(
     uniqueUids.map((uid) => getDoc(doc(db, 'users', uid)))
   );
@@ -89,6 +91,7 @@ async function resolveRecipientTokens(
   const uniqueTokens = new Set<string>();
   let skippedNoToken = 0;
 
+  // Saring token Expo yang valid dan deduplikasi global dengan Set agar satu perangkat tidak menerima push ganda.
   results.forEach((result, index) => {
     if (result.status !== 'fulfilled') {
       console.warn(
@@ -129,10 +132,12 @@ async function postExpoPushChunk(messages: ExpoPushMessage[]): Promise<{
   failed: number;
   invalidTickets: number;
 }> {
+  // Pasang timeout 10 detik via AbortController agar request macet tidak menahan alur aplikasi.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), EXPO_PUSH_TIMEOUT_MS);
 
   try {
+    // Kirim satu batch pesan (maks 100 token) ke Expo Push API menggunakan JSON array.
     const response = await fetch(EXPO_PUSH_ENDPOINT, {
       method: 'POST',
       headers: {
@@ -174,6 +179,7 @@ async function postExpoPushChunk(messages: ExpoPushMessage[]): Promise<{
       console.warn('[PushDispatcher] Error tingkat request Expo Push API:', body.errors);
     }
 
+    // Evaluasi setiap tiket respons dari Expo untuk menghitung pesan terkirim, gagal, dan token tidak valid.
     const tickets = Array.isArray(body?.data) ? body.data : [];
     if (tickets.length === 0) {
       return { sent: messages.length, failed: 0, invalidTickets: 0 };
@@ -205,6 +211,7 @@ async function postExpoPushChunk(messages: ExpoPushMessage[]): Promise<{
 
     return { sent, failed, invalidTickets };
   } catch (error) {
+    // Tangani timeout (AbortError) maupun error jaringan secara aman tanpa melempar exception.
     const isAbort =
       error instanceof Error && error.name === 'AbortError';
     console.warn(
@@ -215,6 +222,7 @@ async function postExpoPushChunk(messages: ExpoPushMessage[]): Promise<{
     );
     return { sent: 0, failed: messages.length, invalidTickets: 0 };
   } finally {
+    // Pastikan timer timeout selalu dibersihkan agar tidak membocorkan resource.
     clearTimeout(timer);
   }
 }
@@ -249,6 +257,7 @@ export async function dispatchExpoPushNotifications(params: {
       data: params.data,
     }).catch(() => undefined);
 
+    // Kumpulkan semua token perangkat aktif milik daftar UID penerima.
     const { tokens, skippedNoToken } = await resolveRecipientTokens(
       params.recipientUids
     );
@@ -260,6 +269,7 @@ export async function dispatchExpoPushNotifications(params: {
       return { ...emptySummary, skippedNoToken };
     }
 
+    // Bentuk payload Expo Push berprioritas tinggi pada channel Android `default` dengan suara aktif.
     const messages: ExpoPushMessage[] = tokens.map((token) => ({
       to: token,
       title: params.title,
@@ -274,6 +284,7 @@ export async function dispatchExpoPushNotifications(params: {
     let failed = 0;
     let invalidTickets = 0;
 
+    // Pecah daftar pesan menjadi potongan maksimal 100 item sesuai batas payload Expo Push API.
     for (
       let offset = 0;
       offset < messages.length;
@@ -309,6 +320,7 @@ async function resolveSessionLocationLabel(
   sessionId: string
 ): Promise<string> {
   try {
+    // Baca dokumen sesi untuk mencari referensi `lab_id`/`labId` agar lokasi tampil lebih informatif.
     const sessionSnap = await getDoc(
       doc(db, 'practicums', practicumId, 'sessions', sessionId)
     );
@@ -324,6 +336,7 @@ async function resolveSessionLocationLabel(
           ? sessionData.labId.trim()
           : '';
 
+    // Prioritaskan nama laboratorium dari koleksi `laboratorium/{labId}`, lalu fallback ke field `room`.
     if (labId) {
       const labSnap = await getDoc(doc(db, 'laboratorium', labId)).catch(
         () => null
@@ -353,6 +366,7 @@ async function resolveSessionLocationLabel(
 }
 
 function extractAssistantUids(practicumData: Record<string, unknown>): string[] {
+  // Gabungkan UID asisten dari skema array `assistantIds` maupun field tunggal lama `assistantId` tanpa duplikat.
   const uids = new Set<string>();
   if (Array.isArray(practicumData.assistantIds)) {
     practicumData.assistantIds.forEach((uid: unknown) => {
@@ -382,6 +396,7 @@ export async function notifySessionCreated(params: {
   triggeredByUid?: string;
 }): Promise<void> {
   try {
+    // Ambil data praktikum untuk mengumpulkan seluruh praktikan dan asisten pengampu selain pembuat sesi.
     const practicumSnap = await getDoc(doc(db, 'practicums', params.practicumId));
     if (!practicumSnap.exists()) {
       return;
@@ -407,6 +422,7 @@ export async function notifySessionCreated(params: {
       return;
     }
 
+    // Rangkai ringkasan tanggal, jam, dan ruangan lalu kirim push + kotak masuk bertipe `session_created`.
     const dateLabel = params.date.trim();
     const timeLabel =
       params.startTime.trim() && params.endTime.trim()
@@ -444,6 +460,7 @@ export async function notifySessionOpened(
   sessionId: string
 ): Promise<void> {
   try {
+    // Ambil daftar praktikan peserta dari dokumen praktikum (asisten tidak perlu menerima notifikasi buka sesi).
     const practicumSnap = await getDoc(doc(db, 'practicums', practicumId));
     if (!practicumSnap.exists()) {
       return;
@@ -464,6 +481,7 @@ export async function notifySessionOpened(
       return;
     }
 
+    // Resolusi nama laboratorium/ruangan sesi lalu kirim notifikasi ajakan presensi ke seluruh praktikan.
     const locationLabel = await resolveSessionLocationLabel(
       practicumId,
       sessionId
@@ -498,6 +516,7 @@ export async function notifyScheduleModified(
   triggeredByUid?: string
 ): Promise<void> {
   try {
+    // Kumpulkan semua praktikan dan asisten terdampak, kecuali UID pelaku perubahan jadwal.
     const practicumSnap = await getDoc(doc(db, 'practicums', practicumId));
     if (!practicumSnap.exists()) {
       return;
@@ -523,6 +542,7 @@ export async function notifyScheduleModified(
       return;
     }
 
+    // Kirim pemberitahuan perubahan jadwal beserta ID praktikum & sesi untuk deep link detail jadwal.
     await dispatchExpoPushNotifications({
       recipientUids: recipients,
       title: 'Perubahan Jadwal Praktikum',
@@ -552,6 +572,7 @@ export async function notifyLeaveSubmitted(params: {
   praktikanNim?: string;
 }): Promise<void> {
   try {
+    // Cari daftar asisten pengampu dari dokumen praktikum agar pengajuan izin segera ditinjau.
     const { practicumId, sessionId, praktikanName, praktikanNim } = params;
     const practicumSnap = await getDoc(doc(db, 'practicums', practicumId));
     if (!practicumSnap.exists()) {
@@ -564,6 +585,7 @@ export async function notifyLeaveSubmitted(params: {
       return;
     }
 
+    // Format identitas praktikan (`Nama (NIM)` bila NIM ada) lalu kirim notifikasi `leave_submitted`.
     const practicumName =
       typeof practicumData.name === 'string' && practicumData.name.trim()
         ? practicumData.name.trim()
@@ -604,6 +626,7 @@ export async function notifyLeaveDecision(params: {
   reviewNote?: string;
 }): Promise<void> {
   try {
+    // Ambil nama praktikum untuk konteks pesan keputusan izin.
     const { practicumId, sessionId, praktikanId, decision } = params;
     const practicumSnap = await getDoc(doc(db, 'practicums', practicumId));
     const practicumData = practicumSnap.exists() ? practicumSnap.data() : null;
@@ -612,6 +635,7 @@ export async function notifyLeaveDecision(params: {
         ? practicumData.name.trim()
         : 'Praktikum';
 
+    // Sengaja tidak menyertakan `reviewNote` di teks push demi privasi & ringkasnya banner; arahkan tap ke tab Izin.
     const statusLabel = decision === 'approved' ? 'Disetujui' : 'Ditolak';
     const body = `Pengajuan izin Anda untuk praktikum ${practicumName} telah ${statusLabel} oleh asisten. Ketuk untuk melihat detail dan catatan.`;
 
@@ -646,6 +670,7 @@ export async function notifyFineCreated(params: {
   amount: number;
 }): Promise<void> {
   try {
+    // Rangkai informasi praktikum, tanggal sesi, dan nominal denda Rupiah lalu kirim ke praktikan bersangkutan.
     const practicumName = params.practicumName.trim() || 'Praktikum';
     const dateSuffix = params.sessionDate.trim() ? ` (${params.sessionDate.trim()})` : '';
 

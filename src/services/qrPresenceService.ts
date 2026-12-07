@@ -29,6 +29,7 @@ import { getHumanReadableErrorMessage } from './errorHandler';
 import { db } from './firebase';
 
 function getQrTokenDocRef(practicumId: string, sessionId: string) {
+  // Pisahkan token di subkoleksi 'qr_token/current' agar Firestore Rules dapat membatasi baca/tulis khusus asisten.
   return doc(db, 'practicums', practicumId, 'sessions', sessionId, 'qr_token', 'current');
 }
 
@@ -42,9 +43,11 @@ export async function rotateSessionQrToken(
   sessionId: string
 ): Promise<{ token: string }> {
   try {
+    // Langkah 1: Baca dokumen token aktif untuk menentukan apakah ini inisialisasi awal atau rotasi berkala.
     const qrRef = getQrTokenDocRef(practicumId, sessionId);
     const snapshot = await getDoc(qrRef);
 
+    // Langkah 2: Jika belum ada token, buat dokumen baru dengan token acak awal dan previous_token kosong.
     if (!snapshot.exists()) {
       const nextToken = generateQrToken();
       await setDoc(qrRef, {
@@ -55,17 +58,20 @@ export async function rotateSessionQrToken(
       return { token: nextToken };
     }
 
+    // Langkah 3: Ambil token lama yang valid (>= 16 karakter) untuk disimpan sebagai previous_token masa tenggang.
     const existingTokenRaw = snapshot.data().token;
     const existingToken =
       typeof existingTokenRaw === 'string' && existingTokenRaw.length >= 16
         ? existingTokenRaw
         : null;
 
+    // Langkah 4: Hasilkan token acak baru dan pastikan nilainya berbeda dari token yang sedang aktif.
     let nextToken = generateQrToken();
     while (existingToken && nextToken === existingToken) {
       nextToken = generateQrToken();
     }
 
+    // Langkah 5: Perbarui token & timestamp server, sambil menggeser token lama ke previous_token (grace window di Rules).
     await updateDoc(qrRef, {
       token: nextToken,
       updated_at: serverTimestamp(),
@@ -74,6 +80,7 @@ export async function rotateSessionQrToken(
 
     return { token: nextToken };
   } catch (error) {
+    // Ubah error mentah Firestore menjadi pesan yang mudah dipahami asisten.
     throw new Error(getHumanReadableErrorMessage(error));
   }
 }
@@ -86,6 +93,7 @@ export async function clearSessionQrToken(
   sessionId: string
 ): Promise<void> {
   try {
+    // Hapus dokumen token segera agar QR yang sempat difoto tidak lagi dapat dipakai setelah layar ditutup.
     await deleteDoc(getQrTokenDocRef(practicumId, sessionId));
   } catch {
     // Pengabaian aman: jika dokumen sudah terhapus, sesi sudah ditutup, atau jaringan terputus,

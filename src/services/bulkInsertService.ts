@@ -65,6 +65,7 @@ export interface MemberLookupCache {
 export function createMemberLookupCache(
   kind: 'praktikan' | 'asprak'
 ): MemberLookupCache {
+  // Siapkan cache lookup per role (target & kebalikannya) agar edit ulang baris tidak memicu query Firestore berulang.
   return {
     roleKey: kind,
     targetByEmail: new Map(),
@@ -92,6 +93,8 @@ export function validateBulkLabRows(
   courseName: string,
   existingPracticums: Practicum[]
 ): BulkRowItem<BulkLabRowData>[] {
+  // Bangun indeks kunci (nama + kelas) dari lab yang sudah ada di mata kuliah ini
+  // serta set pelacak duplikasi antar baris di dalam file staging.
   const normalizedCourse = courseName.trim().toLowerCase();
   const existingKeys = new Set(
     existingPracticums
@@ -102,6 +105,7 @@ export function validateBulkLabRows(
   const seenStagingKeys = new Set<string>();
 
   return rows.map((row) => {
+    // Rapikan spasi tiap kolom lalu jalankan validasi format/rentang dasar per baris.
     const data: BulkLabRowData = {
       nama: row.data.nama.trim(),
       kelas: row.data.kelas.trim(),
@@ -112,6 +116,8 @@ export function validateBulkLabRows(
     const errors = validateLabRowData(data);
     const dupKey = practicumDuplicateKey(data.nama, data.kelas);
 
+    // Cek bentrok nama+kelas terhadap data Firestore, lalu cek duplikasi antar baris staging
+    // (baris 'denied' diabaikan agar duplikat yang ditolak tidak memblokir baris valid lainnya).
     if (!errors.nama && !errors.kelas && data.nama && data.kelas) {
       if (existingKeys.has(dupKey)) {
         errors.nama = `Lab praktikum "${data.nama} (${data.kelas})" sudah ada untuk mata kuliah ini.`;
@@ -124,6 +130,7 @@ export function validateBulkLabRows(
       }
     }
 
+    // Jika baris menjadi tidak valid setelah diedit, turunkan status 'accepted' ke 'pending' agar tidak ikut tersimpan.
     const valid = Object.keys(errors).length === 0;
     const nextDecision = !valid && row.decision === 'accepted' ? 'pending' : row.decision;
 
@@ -138,6 +145,7 @@ export function validateBulkLabRows(
 }
 
 function mapMatchedUser(id: string, data: DocumentData): UserProfile | null {
+  // Tolak dokumen user dengan role tidak dikenal agar hanya akun valid yang diproses.
   if (
     data.role !== 'praktikan' &&
     data.role !== 'asisten' &&
@@ -159,6 +167,7 @@ async function queryUserByField(
   field: 'email' | 'identifier',
   value: string
 ): Promise<UserProfile | null> {
+  // Cari akun di koleksi 'users' berdasarkan pasangan role + email/identifier (limit 5 untuk menjaga kuota baca).
   const q = query(
     collection(db, 'users'),
     where('role', '==', role),
@@ -179,6 +188,8 @@ async function runLimited<T>(
   tasks: (() => Promise<T>)[],
   concurrency = USER_LOOKUP_CONCURRENCY
 ): Promise<T[]> {
+  // Jalankan antrean tugas async dengan batas konkurensi (default 8 worker) memakai cursor bersama
+  // agar lookup massal tetap cepat tanpa membanjiri koneksi Firestore.
   const results: T[] = new Array(tasks.length);
   let cursor = 0;
 
@@ -209,6 +220,7 @@ export async function validateBulkMemberRows(
   targetPracticum: Practicum,
   lookupCache?: MemberLookupCache
 ): Promise<BulkRowItem<BulkMemberRowData>[]> {
+  // Tentukan role target vs role kebalikannya (untuk deteksi salah role) dan kumpulkan UID anggota yang sudah ada di lab tujuan.
   const targetRole: 'praktikan' | 'asisten' =
     kind === 'praktikan' ? 'praktikan' : 'asisten';
   const oppositeRole: 'praktikan' | 'asisten' =
@@ -221,6 +233,7 @@ export async function validateBulkMemberRows(
     kind === 'praktikan' ? targetPracticum.studentIds : targetPracticum.assistantIds
   );
 
+  // Normalisasi input tiap baris, validasi format kolom, lalu kumpulkan email & NIM/NIP unik yang layak dicari ke Firestore.
   const normalizedRows = rows.map((row) => {
     const data: BulkMemberRowData = {
       identifier: row.data.identifier.trim(),
@@ -239,6 +252,7 @@ export async function validateBulkMemberRows(
     if (data.identifier && !errors.identifier) uniqueIdentifiers.add(data.identifier);
   });
 
+  // Gunakan cache lookup yang cocok dengan jenis impor agar hanya email dan NIM/NIP baru yang perlu di-query.
   const cache =
     lookupCache && lookupCache.roleKey === kind
       ? lookupCache
@@ -251,6 +265,8 @@ export async function validateBulkMemberRows(
     (identifier) => !cache.targetById.has(identifier)
   );
 
+  // Lookup akun ke Firestore dengan konkurensi 8; bila tidak ditemukan di role target,
+  // cek role kebalikannya agar error salah role bisa dilaporkan secara spesifik.
   if (uncachedEmails.length > 0 || uncachedIds.length > 0) {
     try {
       await runLimited([
@@ -286,6 +302,7 @@ export async function validateBulkMemberRows(
     }
   }
 
+  // Evaluasi hasil lookup tiap baris terhadap cache target/salah-role serta lacak UID yang sudah muncul di staging.
   const seenUids = new Set<string>();
 
   return normalizedRows.map(({ row, data, errors }) => {
@@ -306,6 +323,8 @@ export async function validateBulkMemberRows(
         ? (cache.oppositeByEmail.get(data.email) ?? undefined)
         : undefined;
 
+      // Verifikasi konsistensi akun: cegah konflik NIM/NIP vs email beda pemilik, deteksi salah role,
+      // akun belum terdaftar, atau email yang tidak cocok dengan pemilik NIM/NIP.
       if (matchFromId && matchFromEmail && matchFromId.uid !== matchFromEmail.uid) {
         errors.email = `${idLabel} dan email mengarah ke akun yang berbeda.`;
       } else if (wrongRoleFromId && !matchFromId) {
@@ -329,6 +348,7 @@ export async function validateBulkMemberRows(
         ) {
           errors.email = `Email tidak cocok dengan akun pemilik ${idLabel} (${matched.email}).`;
         } else {
+          // Akun valid ditemukan: simpan nama ke cache, lalu cek duplikasi terhadap lab tujuan & baris staging lain.
           matchedUserId = matched.uid;
           cache.nameByUid.set(matched.uid, matched.name);
           statusNote = `Akun cocok: ${matched.name} (${matched.identifier})`;
@@ -352,6 +372,7 @@ export async function validateBulkMemberRows(
       }
     }
 
+    // Turunkan keputusan 'accepted' ke 'pending' jika baris masih error atau belum cocok ke UID akun mana pun.
     const valid = Object.keys(errors).length === 0 && Boolean(matchedUserId);
     const nextDecision =
       !valid && row.decision === 'accepted' ? 'pending' : row.decision;
@@ -377,6 +398,7 @@ export async function commitBulkLabs(params: {
   rows: BulkRowItem<BulkLabRowData>[];
   managedByAslabId?: string;
 }): Promise<BulkCommitSummary> {
+  // Pastikan nama mata kuliah dan UID Aslab penanggung jawab valid sebelum memulai proses tulis.
   const courseName = params.courseName.trim();
   if (!courseName) {
     throw new Error('Mata kuliah wajib diisi sebelum menyimpan lab praktikum.');
@@ -388,6 +410,7 @@ export async function commitBulkLabs(params: {
     throw new Error('Sesi aslab tidak valid. Silakan masuk ulang.');
   }
 
+  // Saring hanya baris berstatus 'accepted' tanpa error; hitung sisanya sebagai dilewati dan hentikan awal jika kosong.
   const acceptedRows = params.rows.filter(
     (row) => row.decision === 'accepted' && !hasRowErrors(row)
   );
@@ -409,12 +432,14 @@ export async function commitBulkLabs(params: {
   const savedRowIds: string[] = [];
   const defaultLabId = params.defaultLabId?.trim() ?? '';
 
+  // Pecah penulisan per 400 dokumen (di bawah batas keras Firestore 500 operasi per writeBatch).
   for (let i = 0; i < acceptedRows.length; i += BULK_WRITE_BATCH_LIMIT) {
     const chunk = acceptedRows.slice(i, i + BULK_WRITE_BATCH_LIMIT);
     const batch = writeBatch(db);
     const preparedIds: string[] = [];
     let chunkInvalid = false;
 
+    // Validasi ulang tiap baris sebelum masuk writeBatch; jika ada baris gagal, batalkan seluruh chunk agar data tetap konsisten.
     for (const row of chunk) {
       const { parsed } = validatePracticumFormInput({
         courseName,
@@ -457,6 +482,7 @@ export async function commitBulkLabs(params: {
       continue;
     }
 
+    // Eksekusi commit batch secara atomik dan catat ringkasan jumlah berhasil atau gagal per chunk.
     try {
       await batch.commit();
       savedCount += chunk.length;
@@ -486,6 +512,7 @@ export async function commitBulkMembers(params: {
   rows: BulkRowItem<BulkMemberRowData>[];
   knownNames?: Map<string, string>;
 }): Promise<BulkCommitSummary> {
+  // Saring baris 'accepted' yang valid dan sudah memiliki UID akun cocok; hentikan awal jika tidak ada yang siap disimpan.
   const acceptedRows = params.rows.filter(
     (row) =>
       row.decision === 'accepted' &&
@@ -505,6 +532,7 @@ export async function commitBulkMembers(params: {
   }
 
   try {
+    // Baca ulang dokumen lab praktikum terbaru dari Firestore agar penambahan anggota tidak menimpa perubahan terbaru.
     const practicumRef = doc(db, 'practicums', params.practicumId);
     const snap = await getDoc(practicumRef);
     if (!snap.exists()) {
@@ -520,6 +548,7 @@ export async function commitBulkMembers(params: {
     const savedRowIds: string[] = [];
     let addedCount = 0;
 
+    // Gabungkan UID baru secara idempoten (lewati yang sudah terdaftar) sambil mencatat baris yang berhasil diproses.
     acceptedRows.forEach((row) => {
       const uid = row.matchedUserId;
       if (!uid) return;
@@ -531,6 +560,7 @@ export async function commitBulkMembers(params: {
       savedRowIds.push(row.rowId);
     });
 
+    // Tulis pembaruan via writeBatch hanya jika ada anggota baru; khusus asprak, sinkronkan juga assistantId utama & assistantName.
     if (addedCount > 0) {
       const batch = writeBatch(db);
       if (params.kind === 'praktikan') {
@@ -553,6 +583,7 @@ export async function commitBulkMembers(params: {
       await batch.commit();
     }
 
+    // Kembalikan ringkasan hasil commit agar UI dapat menampilkan jumlah tersimpan, dilewati, atau gagal.
     return {
       savedCount: addedCount,
       skippedCount,

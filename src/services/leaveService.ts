@@ -45,6 +45,7 @@ import { notifyLeaveDecision, notifyLeaveSubmitted } from './pushDispatcher';
  * pengampu agar praktikan tidak dapat memalsukan hasil klasifikasi.
  */
 function classificationDocRef(practicumId: string, sessionId: string, praktikanId: string) {
+  // Referensi subkoleksi terpisah leaveClassifications/{uid} agar akses baca/tulis bisa dikunci ketat hanya untuk Asprak via Firestore Rules.
   return doc(
     db,
     'practicums',
@@ -79,6 +80,7 @@ export async function submitLeaveRequest(params: {
   }
 
   try {
+    // Mutual exclusion: cek subkoleksi attendance agar praktikan yang sudah presensi hadir tidak bisa mengajukan izin di sesi yang sama.
     const attendanceDocRef = doc(
       db,
       'practicums',
@@ -95,6 +97,7 @@ export async function submitLeaveRequest(params: {
       );
     }
 
+    // Gunakan UID praktikan sebagai ID dokumen agar satu praktikan maksimal punya satu izin per sesi sekaligus mendukung idempotensi.
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const existingSnap = await getDoc(leaveDocRef);
 
@@ -132,6 +135,7 @@ export async function submitLeaveRequest(params: {
       practicumId,
     };
 
+    // Tulis payload awal dengan serverTimestamp agar waktu pengajuan tidak bisa dimanipulasi jam perangkat klien.
     await setDoc(leaveDocRef, {
       praktikanId,
       praktikanName,
@@ -164,12 +168,14 @@ export async function updateLeaveReason(
   praktikanId: string,
   newReason: string
 ): Promise<void> {
+  // Validasi teks alasan baru terlebih dahulu agar permintaan tidak valid tidak menyentuh Firestore.
   const validationError = validateLeaveReason(newReason);
   if (validationError) {
     throw new Error(validationError);
   }
 
   try {
+    // Pastikan dokumen izin ada dan masih berstatus 'pending' (izin yang sudah diputus bersifat final).
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const snap = await getDoc(leaveDocRef);
 
@@ -180,6 +186,7 @@ export async function updateLeaveReason(
       throw new Error('Izin tidak dapat diubah karena sudah diproses oleh asisten.');
     }
 
+    // Hanya perbarui field reason agar status dan timestamp pengajuan awal tetap terjaga.
     await updateDoc(leaveDocRef, {
       reason: newReason.trim(),
     });
@@ -197,9 +204,11 @@ export async function cancelLeaveRequest(
   praktikanId: string
 ): Promise<void> {
   try {
+    // Cek keberadaan dan status dokumen sebelum menghapus agar izin yang sudah diputus tidak bisa dibatalkan.
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const snap = await getDoc(leaveDocRef);
 
+    // Idempoten: jika dokumen sudah tidak ada, anggap pembatalan berhasil tanpa melempar error.
     if (!snap.exists()) {
       return;
     }
@@ -207,6 +216,7 @@ export async function cancelLeaveRequest(
       throw new Error('Izin tidak dapat dibatalkan karena sudah diproses oleh asisten.');
     }
 
+    // Hapus dokumen izin sehingga praktikan bisa kembali presensi atau mengajukan izin ulang.
     await deleteDoc(leaveDocRef);
   } catch (error: any) {
     throw new Error(getHumanReadableErrorMessage(error));
@@ -224,7 +234,9 @@ export async function classifyLeaveRequest(
   reason: string
 ): Promise<LeaveClassification> {
   try {
+    // Jalankan klasifikasi AI on-device di sisi Asprak agar hasil tidak bisa direkayasa dari klien praktikan.
     const aiResult = await classifyLeaveReason(reason);
+    // Simpan hasil klasifikasi ke dokumen terpisah leaveClassifications/{uid} (merge) supaya hanya Asprak yang bisa mengaksesnya.
     await setDoc(
       classificationDocRef(practicumId, sessionId, praktikanId),
       { ai: aiResult, updatedAt: serverTimestamp() },
@@ -249,11 +261,13 @@ export async function decideLeaveRequest(params: {
 }): Promise<void> {
   const { practicumId, sessionId, praktikanId, asistenId, decision, reviewNote } = params;
 
+  // Aturan bisnis: penolakan izin wajib menyertakan reviewNote agar praktikan mendapat alasan keputusan yang jelas.
   if (decision === 'rejected' && (!reviewNote || reviewNote.trim().length === 0)) {
     throw new Error('Catatan wajib diisi saat menolak izin.');
   }
 
   try {
+    // Cek keberadaan dan status 'pending' untuk mencegah keputusan ganda (double-decision) pada izin yang sama.
     const leaveDocRef = doc(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests', praktikanId);
     const snap = await getDoc(leaveDocRef);
 
@@ -264,6 +278,7 @@ export async function decideLeaveRequest(params: {
       throw new Error('Pengajuan izin ini sudah diputuskan sebelumnya.');
     }
 
+    // Simpan status keputusan dan jejak audit (decidedBy, decidedAt); izin disetujui tercatat sebagai excused absence tanpa mengubah koleksi attendance.
     await updateDoc(leaveDocRef, {
       status: decision,
       decidedBy: asistenId,
@@ -299,6 +314,7 @@ export function subscribeOwnLeaveRequest(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Gunakan listener DOKUMEN tunggal (ID = UID praktikan), bukan query koleksi, agar lolos Firestore Rules ("rules are not filters").
     const docRef = doc(
       db,
       'practicums',
@@ -312,6 +328,7 @@ export function subscribeOwnLeaveRequest(
     return onSnapshot(
       docRef,
       (docSnap) => {
+        // Kirim null ke UI bila praktikan belum mengajukan izin atau baru saja membatalkannya.
         if (!docSnap.exists()) {
           onData(null);
           return;
@@ -353,11 +370,13 @@ export function subscribeSessionLeaveRequests(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Berlangganan seluruh dokumen leaveRequests dalam satu sesi; hanya diizinkan oleh Rules untuk Asprak pengampu.
     const colRef = collection(db, 'practicums', practicumId, 'sessions', sessionId, 'leaveRequests');
     return onSnapshot(
       colRef,
       (snapshot) => {
         const requests: LeaveRequest[] = [];
+        // Petakan setiap snapshot ke tipe LeaveRequest lengkap dengan sessionId & practicumId untuk daftar tinjauan Asprak.
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
           requests.push({
@@ -399,6 +418,7 @@ export function subscribeSessionLeaveClassifications(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Dengarkan subkoleksi terpisah leaveClassifications dan bentuk map praktikanId -> hasil AI agar lookup di UI cepat (O(1)).
     const colRef = collection(
       db,
       'practicums',
@@ -442,6 +462,7 @@ export function subscribeOwnLeaveHistory(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Query collectionGroup lintas sesi dengan filter eksplisit praktikanId == uid agar Firestore Rules memverifikasi kepemilikan tiap dokumen.
     const target = query(
       collectionGroup(db, 'leaveRequests'),
       where('praktikanId', '==', praktikanId)
@@ -454,6 +475,7 @@ export function subscribeOwnLeaveHistory(
 
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();
+          // Ekstrak practicumId (indeks 1) dan sessionId (indeks 3) dari path "practicums/{pid}/sessions/{sid}/leaveRequests/{uid}".
           const segments = docSnap.ref.path.split('/');
 
           requests.push({

@@ -144,6 +144,7 @@ export function subscribeAllPracticums(
   onData: (practicums: Practicum[]) => void,
   onError?: (message: string) => void
 ): Unsubscribe {
+  // Dengarkan seluruh koleksi 'practicums' secara realtime; jika setup gagal, kembalikan unsubscribe kosong agar UI aman.
   try {
     return onSnapshot(
       collection(db, 'practicums'),
@@ -179,6 +180,7 @@ export async function fetchClosedSessionMetrics(
   byKey: Record<string, SessionActivityMetrics>;
   permissionDenied: boolean;
 }> {
+  // Hilangkan sesi duplikat dan batasi maksimal 20 sesi agar pembacaan subkoleksi tidak membebani kuota Firestore.
   const uniqueTargets: { practicumId: string; sessionId: string; key: string }[] = [];
   const seen = new Set<string>();
 
@@ -194,6 +196,7 @@ export async function fetchClosedSessionMetrics(
     return { byKey: {}, permissionDenied: false };
   }
 
+  // Ambil subkoleksi attendance dan leaveRequests tiap sesi secara paralel untuk merangkum statistik kehadiran.
   let permissionDenied = false;
   const entries = await Promise.all(
     uniqueTargets.map(async ({ practicumId, sessionId, key }) => {
@@ -207,6 +210,7 @@ export async function fetchClosedSessionMetrics(
           ),
         ]);
 
+        // Hitung hadir tepat waktu vs terlambat (dukung format camelCase & snake_case) serta izin disetujui vs menunggu.
         let presentOnTime = 0;
         let presentLate = 0;
         attSnap.forEach((docSnap) => {
@@ -235,6 +239,7 @@ export async function fetchClosedSessionMetrics(
           { presentOnTime, presentLate, excusedLeave, pendingLeave },
         ] as const;
       } catch (error) {
+        // Tandai permissionDenied tanpa melempar error agar kartu ringkasan lain tetap dirender.
         if (isPermissionDeniedError(error)) {
           permissionDenied = true;
         }
@@ -261,6 +266,7 @@ export function getPeriodBounds(
   const month = reference.getMonth();
   const date = reference.getDate();
 
+  // Periode 'day' (Hari ini): rentang penuh 00:00:00.000 sampai 23:59:59.999 pada tanggal acuan.
   if (period === 'day') {
     return {
       startMs: new Date(year, month, date, 0, 0, 0, 0).getTime(),
@@ -269,6 +275,7 @@ export function getPeriodBounds(
     };
   }
 
+  // Periode 'week' (Minggu ini / 7 hari): jendela ±6 hari agar riwayat dekat dan jadwal mendatang sama-sama tercakup.
   if (period === 'week') {
     return {
       startMs: new Date(year, month, date - 6, 0, 0, 0, 0).getTime(),
@@ -277,6 +284,7 @@ export function getPeriodBounds(
     };
   }
 
+  // Periode 'month' (Bulan ini / 30 hari): jendela ±29 hari dari tanggal acuan untuk cakupan bulanan.
   return {
     startMs: new Date(year, month, date - 29, 0, 0, 0, 0).getTime(),
     endMs: new Date(year, month, date + 29, 23, 59, 59, 999).getTime(),
@@ -285,6 +293,7 @@ export function getPeriodBounds(
 }
 
 export function isSessionInPeriod(session: Session, bounds: PeriodBounds): boolean {
+  // Konversi tanggal sesi ke epoch tengah malam lalu cek apakah berada di dalam batas periode aktif.
   const midnight = parseSessionDate(session.date);
   if (!Number.isFinite(midnight)) {
     return false;
@@ -296,6 +305,7 @@ export function isOpenSessionOverdue(
   session: Session,
   nowMs = Date.now()
 ): boolean {
+  // Hanya sesi berstatus 'open' yang dicek: bandingkan waktu sekarang dengan (epoch tanggal sesi + menit jam selesai).
   if (session.status !== 'open') {
     return false;
   }
@@ -316,6 +326,7 @@ export function matchLabForSession(
   session: Session,
   practicum?: Practicum
 ): Laboratory | null {
+  // Prioritaskan pencocokan ruang lab lewat ID (session.lab_id/labId atau practicum.labId), lalu fallback ke nama ruang ternormalisasi.
   const targetLabId = session.lab_id ?? session.labId ?? practicum?.labId;
   if (targetLabId) {
     const byId = labs.find((lab) => lab.id === targetLabId);
@@ -331,6 +342,7 @@ function resolveTimestampMs(
   ts: FirestoreTimestamp | undefined,
   fallbackDateStr: string
 ): number {
+  // Pakai epoch dari Firestore Timestamp jika tersedia, atau fallback ke parsing tanggal sesi agar data lama tetap terhitung.
   const ms = timestampToEpochMs(ts);
   if (ms > 0) {
     return ms;
@@ -355,6 +367,7 @@ function toSessionItem(
   labs: Laboratory[],
   nowMs: number
 ): DashboardSessionItem {
+  // Gabungkan data sesi dengan metadata praktikum, ruang lab fisik, serta flag apakah sesi melewati jam selesai.
   const practicum = practicumById.get(session.practicumId);
   const lab = matchLabForSession(labs, session, practicum);
 
@@ -381,6 +394,7 @@ export function buildDashboardSnapshot(params: {
   metricsByKey: Record<string, SessionActivityMetrics>;
   nowMs?: number;
 }): DashboardSnapshot {
+  // Hitung batas periode aktif, peta lookup praktikum, serta total unik praktikan & asprak di seluruh praktikum.
   const nowMs = params.nowMs ?? Date.now();
   const bounds = getPeriodBounds(params.period, new Date(nowMs));
   const practicumById = new Map(
@@ -395,6 +409,7 @@ export function buildDashboardSnapshot(params: {
     if (prac.assistantId) uniqueAssistants.add(prac.assistantId);
   });
 
+  // Saring sesi dalam rentang periode aktif lalu kelompokkan berdasarkan status open, upcoming, dan closed.
   const periodSessions = params.sessions.filter((session) =>
     isSessionInPeriod(session, bounds)
   );
@@ -407,6 +422,7 @@ export function buildDashboardSnapshot(params: {
   );
   const closedInPeriod = periodSessions.filter((s) => s.status === 'closed');
 
+  // Gabungkan sesi aktif dengan prioritas sesi 'open' di urutan teratas, lalu urutkan secara kronologis.
   const activeSessions = [...openSessions, ...upcomingInPeriod]
     .sort((a, b) => {
       if (a.status !== b.status) {
@@ -418,6 +434,7 @@ export function buildDashboardSnapshot(params: {
       toSessionItem(session, practicumById, params.labs, nowMs)
     );
 
+  // Rekap jumlah & nominal denda per sessionId, lalu susun daftar sesi selesai dari terbaru beserta metrik kehadiran.
   const fineStatsBySession = new Map<string, { count: number; totalAmount: number }>();
   params.fines.forEach((fine) => {
     const prev = fineStatsBySession.get(fine.sessionId) ?? { count: 0, totalAmount: 0 };
@@ -447,6 +464,7 @@ export function buildDashboardSnapshot(params: {
   // Status live per Lab Tempat (ruang fisik)
   const labStatuses: LabLiveStatusItem[] = params.labs
     .map((lab) => {
+      // Kumpulkan sesi milik ruang lab ini, lalu pisahkan yang sedang berlangsung vs akan datang pada periode aktif.
       const sessionsOfLab = params.sessions.filter((session) => {
         const prac = practicumById.get(session.practicumId);
         return matchLabForSession(params.labs, session, prac)?.id === lab.id;
@@ -461,6 +479,7 @@ export function buildDashboardSnapshot(params: {
         (s) => s.status === 'open' || isSessionInPeriod(s, bounds)
       ).length;
 
+      // Tentukan status live lab berdasarkan prioritas: 'open' (Berlangsung) > 'upcoming' (Akan Datang) > 'idle' (Kosong/Selesai).
       const leadSession = openOfLab[0] ?? upcomingOfLab[0] ?? null;
       const status: LabLiveStatus = openOfLab[0]
         ? 'open'
@@ -478,6 +497,7 @@ export function buildDashboardSnapshot(params: {
         ? practicumById.get(leadSession.practicumId)
         : undefined;
 
+      // Jika tidak ada sesi utama yang aktif, pakai gabungan praktikum terhubung ke lab ini untuk info asprak & jumlah praktikan.
       const linkedPracs = params.practicums.filter((p) => p.labId === lab.id);
       const linkedStudents = new Set<string>();
       const linkedAssistants = new Set<string>();
@@ -511,6 +531,7 @@ export function buildDashboardSnapshot(params: {
       };
     })
     .sort((a, b) => {
+      // Urutkan kartu lab berdasarkan prioritas status live (open -> upcoming -> idle), lalu alfabetis nama lab.
       const rank: Record<LabLiveStatus, number> = {
         open: 0,
         upcoming: 1,
@@ -523,6 +544,7 @@ export function buildDashboardSnapshot(params: {
     });
 
   // Agregasi keuangan denda periode aktif
+  // Saring denda & transaksi dalam periode aktif (pakai paidAt untuk yang lunas agar masuk ke periode pelunasan).
   const periodFines = params.fines.filter((fine) =>
     isTimestampInBounds(
       fine.status === 'success' ? (fine.paidAt ?? fine.createdAt) : fine.createdAt,
@@ -538,6 +560,7 @@ export function buildDashboardSnapshot(params: {
     )
   );
 
+  // Pisahkan akumulasi denda lunas (collectedAmount) vs belum lunas (outstandingAmount) lalu hitung persentase collectionRate.
   let collectedAmount = 0;
   let outstandingAmount = 0;
   let paidCount = 0;
@@ -565,6 +588,7 @@ export function buildDashboardSnapshot(params: {
   const collectionRate =
     totalAmount > 0 ? Math.round((collectedAmount / totalAmount) * 100) : 0;
 
+  // Gabungkan riwayat transaksi pembayaran & denda (hindari duplikasi via coveredFineIds), lalu ambil 3 aktivitas terbaru.
   const coveredFineIds = new Set(
     periodTransactions.map((tx) => tx.fineId).filter(Boolean)
   );
@@ -613,6 +637,7 @@ export function buildDashboardSnapshot(params: {
 
   // Konsep C: Smart Alerts (muncul hanya jika ada kondisi yang butuh perhatian)
   const alerts: DashboardAlert[] = [];
+  // Alert 1 (warning): deteksi sesi yang masih berstatus 'open' padahal jam selesainya sudah lewat.
   const overdueCount = activeSessions.filter((item) => item.isOverdueOpen).length;
   if (overdueCount > 0) {
     alerts.push({
@@ -624,6 +649,7 @@ export function buildDashboardSnapshot(params: {
     });
   }
 
+  // Alert 2 (warning): deteksi transaksi denda berstatus 'pending' yang perlu disinkronkan dengan Midtrans.
   const pendingPaymentsCount = params.transactions.filter(
     (tx) => tx.status === 'pending'
   ).length;
@@ -638,6 +664,7 @@ export function buildDashboardSnapshot(params: {
     });
   }
 
+  // Alert 3 (info): tandai lab praktikum yang belum memiliki asprak atau peserta praktikan.
   const practicumsNeedingSetup = params.practicums.filter(
     (prac) => prac.assistantIds.length === 0 || prac.studentIds.length === 0
   ).length;

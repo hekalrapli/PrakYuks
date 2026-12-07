@@ -39,10 +39,12 @@ const ISSUE_COPY: Record<MapIssue['kind'], string> = {
   timeout: 'Sinyal GPS belum didapat. Coba lagi di area terbuka.',
 };
 
+// Memetakan status izin dan kendala GPS menjadi 1 isu banner beserta aksi pemulihannya (request/settings/retry).
 function toMapIssue(
   permission: 'granted' | 'denied' | 'undetermined' | 'checking',
   issue: LocationIssue | null
 ): MapIssue | null {
+  // Prioritaskan deteksi lokasi palsu (mock GPS) dan kendala perangkat sebelum status izin dasar.
   if (issue === 'mocked') return { kind: 'mocked' };
   if (issue === 'permission-denied') return { kind: 'permission', action: 'settings' };
   if (issue === 'services-disabled') return { kind: 'gps', action: 'settings' };
@@ -63,6 +65,7 @@ function toMapIssue(
  */
 export function LabMapScreen() {
   const theme = useTheme();
+  // Ambil daftar lab real-time dari Firestore dan pantau posisi GPS pengguna secara live.
   const { laboratories, loading, error, retry } = useLaboratories();
   const {
     position,
@@ -74,6 +77,7 @@ export function LabMapScreen() {
     openSettings,
   } = useDevicePosition();
 
+  // Simpan hanya ID lab terpilih agar objek selectedLaboratory selalu mengikuti pembaruan Firestore terbaru.
   const [selectedLabId, setSelectedLabId] = useState<string | null>(null);
 
   const selectedLaboratory = useMemo(
@@ -81,12 +85,14 @@ export function LabMapScreen() {
     [laboratories, selectedLabId]
   );
 
+  // Callback stabil untuk pilihan marker dari LabMapView maupun saat menutup bottom sheet (null).
   const handleSelect = useCallback((laboratory: Laboratory | null) => {
     setSelectedLabId(laboratory?.id ?? null);
   }, []);
 
   const mapIssue = toMapIssue(permission, issue);
 
+  // Eksekusi aksi pemulihan pada banner lokasi sesuai kendala: minta izin, buka pengaturan OS, atau refresh GPS.
   const handleIssueAction = () => {
     if (!mapIssue) return;
     if (mapIssue.kind === 'permission' && mapIssue.action === 'request') {
@@ -102,6 +108,7 @@ export function LabMapScreen() {
     }
   };
 
+  // Tentukan teks tombol aksi banner peringatan sesuai tindakan pemulihan yang tersedia.
   const issueActionLabel = (): string => {
     if (!mapIssue) return '';
     if (mapIssue.kind === 'permission' && mapIssue.action === 'request') {
@@ -113,9 +120,11 @@ export function LabMapScreen() {
     return 'Coba lagi';
   };
 
+  // Browser web tidak mendukung pintasan buka Pengaturan OS, sehingga tombol pengaturan disembunyikan di web.
   const showIssueAction =
     Boolean(mapIssue) && !(Platform.OS === 'web' && mapIssue?.kind === 'permission' && mapIssue.action === 'settings');
 
+  // Guard loading awal: tampilkan indikator muat penuh sampai data laboratorium pertama diterima.
   if (loading) {
     return (
       <TabScreen title="Peta Laboratorium">
@@ -129,6 +138,7 @@ export function LabMapScreen() {
   return (
     <TabScreen title="Peta Laboratorium">
       <View style={styles.container}>
+        {/* Banner peringatan lokasi (izin belum aktif, GPS mati, timeout, atau mock GPS) */}
         {mapIssue ? (
           <View style={[styles.banner, { backgroundColor: theme.warningSoft }]}>
             <Text style={[styles.bannerText, { color: theme.warning }]}>
@@ -148,6 +158,7 @@ export function LabMapScreen() {
           </View>
         ) : null}
 
+        {/* Banner error saat listener Firestore laboratorium gagal memuat data */}
         {error ? (
           <View style={[styles.banner, { backgroundColor: theme.errorSoft }]}>
             <Text style={[styles.bannerText, { color: theme.error }]}>{error}</Text>
@@ -163,6 +174,7 @@ export function LabMapScreen() {
           </View>
         ) : null}
 
+        {/* Area peta interaktif beserta overlay status kosong dan indikator pembacaan GPS awal */}
         <View style={styles.mapWrap}>
           <LabMapView
             laboratories={laboratories}
@@ -171,6 +183,7 @@ export function LabMapScreen() {
             userPosition={position}
           />
 
+          {/* Kartu informasi jika belum ada satu pun data laboratorium tersimpan di Firestore */}
           {!error && laboratories.length === 0 ? (
             <View style={styles.emptyOverlay} pointerEvents="box-none">
               <View
@@ -191,6 +204,7 @@ export function LabMapScreen() {
             </View>
           ) : null}
 
+          {/* Pil indikator ringan selama GPS mencari koordinat pertama tanpa memblokir interaksi peta */}
           {locationLoading && !position ? (
             <View style={styles.loadingOverlay} pointerEvents="none">
               <View style={styles.loadingPill}>
@@ -202,6 +216,7 @@ export function LabMapScreen() {
           ) : null}
         </View>
 
+        {/* Bottom sheet aktivitas praktikum (sesi berlangsung & berikutnya) untuk marker lab yang dipilih */}
         {selectedLaboratory ? (
           <LabActivitySheet
             laboratories={laboratories}

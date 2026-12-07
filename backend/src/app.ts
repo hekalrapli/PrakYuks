@@ -30,9 +30,11 @@ import {
 export function createApp() {
   const app = express();
 
+  // Aktifkan CORS lintas origin dan parser body JSON (batas 1 MB untuk mencegah payload berlebihan).
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
 
+  // Endpoint health check publik untuk memastikan server hidup dan mengecek mode Midtrans (sandbox/production).
   app.get('/api/health', (_req: Request, res: Response) => {
     const env = getBackendEnv();
     res.status(200).json({
@@ -54,12 +56,14 @@ export function createApp() {
     requireFirebaseAuth,
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
       try {
+        // Validasi field fineId wajib ada; nominal tidak diterima dari klien demi mencegah manipulasi harga.
         const fineId =
           typeof req.body?.fineId === 'string' ? req.body.fineId : '';
         if (!fineId.trim()) {
           throw new HttpError(400, 'Field fineId wajib diisi.');
         }
 
+        // Delegasikan pembuatan transaksi Snap ke paymentProcessor memakai UID hasil verifikasi middleware auth.
         const result = await createPaymentTransactionForFine({
           callerUid: req.authUid!,
           callerEmail: req.authEmail,
@@ -68,6 +72,7 @@ export function createApp() {
 
         res.status(200).json(result);
       } catch (error) {
+        // Teruskan error (termasuk HttpError) ke global error handler Express.
         next(error);
       }
     }
@@ -84,12 +89,14 @@ export function createApp() {
       try {
         const payload = (req.body ?? {}) as MidtransWebhookPayload;
 
+        // Verifikasi signature_key SHA-512 Midtrans secara constant-time; tolak 403 bila tidak sah (cegah spoofing).
         const signatureValid = verifyMidtransWebhookSignature(payload);
         if (!signatureValid) {
           res.status(403).json({ error: 'Signature webhook Midtrans tidak valid.' });
           return;
         }
 
+        // Pastikan order_id tersedia pada payload sebelum memperbarui dokumen transaksi.
         const orderId = typeof payload.order_id === 'string' ? payload.order_id : '';
         if (!orderId) {
           res.status(400).json({ error: 'order_id tidak ditemukan pada payload webhook.' });
@@ -97,6 +104,7 @@ export function createApp() {
         }
 
         try {
+          // Terapkan status terverifikasi secara atomik ke Firestore (paymentTransactions + fines) & picu push notif.
           const result = await applyVerifiedMidtransUpdate({
             orderId,
             transactionStatus: payload.transaction_status,
@@ -140,6 +148,7 @@ export function createApp() {
     requireFirebaseAuth,
     async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
       try {
+        // Ambil orderId dari parameter URL lalu sinkronkan status terbaru langsung ke Midtrans Status API.
         const orderId = String(req.params.orderId ?? '');
         const result = await syncOrderStatusWithMidtrans({
           callerUid: req.authUid!,
@@ -152,10 +161,12 @@ export function createApp() {
     }
   );
 
+  // Fallback 404 agar setiap endpoint tak dikenal tetap membalas format JSON yang konsisten.
   app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
   });
 
+  // Global error handler: petakan HttpError ke status HTTP spesifiknya, selain itu balas 500.
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
       if (err instanceof HttpError) {
@@ -163,6 +174,7 @@ export function createApp() {
         return;
       }
 
+      // Catat error tak terduga ke log server untuk investigasi sebelum mengembalikan status 500.
       console.error('[PaymentBackend] Error tak terduga:', err);
       const message =
         err instanceof Error && err.message

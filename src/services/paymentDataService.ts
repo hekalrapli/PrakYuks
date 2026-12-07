@@ -44,6 +44,7 @@ const MONTHS_SHORT_ID = [
 ] as const;
 
 export function timestampToEpochMs(ts: FirestoreTimestamp | undefined): number {
+  // Normalisasi berbagai tipe timestamp (Firestore Timestamp, Date, epoch, string) ke milidetik agar aman disortir.
   if (!ts) return 0;
   if (typeof ts === 'number') return Number.isFinite(ts) ? ts : 0;
   if (ts instanceof Date) return ts.getTime();
@@ -63,6 +64,7 @@ export function timestampToEpochMs(ts: FirestoreTimestamp | undefined): number {
 }
 
 export function formatTimestampDate(ts: FirestoreTimestamp | undefined): string {
+  // Ubah timestamp menjadi tanggal singkat Indonesia (mis. "7 Des 2026"); tampilkan "—" bila kosong.
   const ms = timestampToEpochMs(ts);
   if (ms <= 0) return '—';
   const d = new Date(ms);
@@ -72,6 +74,7 @@ export function formatTimestampDate(ts: FirestoreTimestamp | undefined): string 
 export function formatTimestampDateTimeWib(
   ts: FirestoreTimestamp | undefined
 ): string {
+  // Format tanggal dan jam:menit WIB untuk tampilan waktu bayar pada riwayat transaksi.
   const ms = timestampToEpochMs(ts);
   if (ms <= 0) return '—';
   const d = new Date(ms);
@@ -81,6 +84,7 @@ export function formatTimestampDateTimeWib(
 }
 
 export function formatPaymentMethodLabel(paymentType?: string | null): string {
+  // Petakan kode payment_type teknis dari Midtrans menjadi label metode pembayaran yang mudah dibaca di UI.
   if (!paymentType) return 'Midtrans Sandbox';
   const normalized = paymentType.trim().toLowerCase();
   const labels: Record<string, string> = {
@@ -99,6 +103,7 @@ export function formatPaymentMethodLabel(paymentType?: string | null): string {
 }
 
 function parseFineStatus(raw: unknown): FineStatus {
+  // Validasi status tagihan denda agar konsisten; fallback ke 'unpaid' bila nilai belum valid.
   if (raw === 'pending' || raw === 'success' || raw === 'failed') {
     return raw;
   }
@@ -106,6 +111,7 @@ function parseFineStatus(raw: unknown): FineStatus {
 }
 
 function parseTransactionStatus(raw: unknown): PaymentTransactionStatus {
+  // Validasi status transaksi pembayaran; nilai selain final ('success'/'failed') dianggap masih 'pending'.
   if (raw === 'success' || raw === 'failed') {
     return raw;
   }
@@ -113,6 +119,7 @@ function parseTransactionStatus(raw: unknown): PaymentTransactionStatus {
 }
 
 export function mapFineDoc(id: string, data: DocumentData): FineDoc {
+  // Petakan dokumen mentah koleksi 'fines' ke FineDoc bertipe aman, termasuk normalisasi status & nominal non-negatif.
   return {
     id,
     praktikanId: String(data.praktikanId ?? ''),
@@ -146,6 +153,7 @@ export function mapPaymentTransactionDoc(
   orderId: string,
   data: DocumentData
 ): PaymentTransactionDoc {
+  // Petakan dokumen mentah koleksi 'paymentTransactions' ke PaymentTransactionDoc lengkap dengan nominal, status, & info gateway.
   return {
     orderId: typeof data.orderId === 'string' && data.orderId ? data.orderId : orderId,
     fineId: String(data.fineId ?? ''),
@@ -195,10 +203,12 @@ export function subscribePraktikanFines(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Scope khusus Praktikan: hanya ambil tagihan denda milik praktikanId yang sedang login.
     const q = query(
       collection(db, 'fines'),
       where('praktikanId', '==', praktikanId)
     );
+    // Buka listener onSnapshot agar ringkasan status & nominal denda di UI otomatis update real-time.
     return onSnapshot(
       q,
       (snapshot) => {
@@ -213,6 +223,7 @@ export function subscribePraktikanFines(
       (error) => onError?.(getHumanReadableErrorMessage(error))
     );
   } catch (error) {
+    // Kembalikan unsubscribe kosong bila registrasi listener gagal agar cleanup komponen tetap aman.
     onError?.(getHumanReadableErrorMessage(error));
     return () => {};
   }
@@ -227,6 +238,7 @@ export function subscribeFineById(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Dengarkan perubahan satu dokumen denda secara real-time agar layar detail langsung berubah saat webhook melunasinya.
     return onSnapshot(
       doc(db, 'fines', fineId),
       (snapshot) => {
@@ -250,10 +262,12 @@ export function subscribePraktikanPaymentTransactions(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Scope khusus Praktikan: saring riwayat pembayaran hanya milik akun praktikan bersangkutan.
     const q = query(
       collection(db, 'paymentTransactions'),
       where('praktikanId', '==', praktikanId)
     );
+    // Dengarkan perubahan riwayat transaksi secara real-time lalu urutkan dari transaksi terbaru di klien.
     return onSnapshot(
       q,
       (snapshot) => {
@@ -281,6 +295,7 @@ export function subscribeAllFines(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Scope khusus Aslab: pantau semua dokumen 'fines' lintas praktikan untuk rekap status & total nominal denda.
     return onSnapshot(
       collection(db, 'fines'),
       (snapshot) => {
@@ -308,6 +323,7 @@ export function subscribeAllPaymentTransactions(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Scope khusus Aslab: pantau seluruh transaksi pembayaran dan urutkan berdasar waktu lunas (paidAt) atau waktu dibuat.
     return onSnapshot(
       collection(db, 'paymentTransactions'),
       (snapshot) => {

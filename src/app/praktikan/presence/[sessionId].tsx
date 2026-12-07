@@ -80,6 +80,7 @@ export default function PraktikanPresenceScreen() {
     practicumId?: string;
   }>();
 
+  // Langganan real-time detail sesi, daftar titik koordinat laboratorium, dan posisi GPS perangkat secara live.
   const { practicum, session, loading, error, retry } = useSessionDetail(
     practicumId,
     sessionId
@@ -101,6 +102,7 @@ export default function PraktikanPresenceScreen() {
     openSettings,
   } = useDevicePosition();
 
+  // Langganan status kehadiran milik praktikan sendiri dan status pengajuan izin pada sesi ini (mutual exclusion).
   const {
     myRecord,
     loading: attendanceLoading,
@@ -117,10 +119,12 @@ export default function PraktikanPresenceScreen() {
     isAsisten: false,
   });
 
+  // Kunci alur presensi bila praktikan memiliki izin approved/pending agar tidak terjadi bentrok status hadir vs izin.
   const hasApprovedLeave = myLeaveRequest?.status === 'approved';
   const hasPendingLeave = myLeaveRequest?.status === 'pending';
   const leaveBlocked = hasApprovedLeave || hasPendingLeave;
 
+  // State proses kirim presensi & pilihan metode verifikasi ('geofence' berbasis GPS atau 'qr' berbasis pemindai).
   const [submitting, setSubmitting] = useState(false);
   const [method, setMethod] = useState<'geofence' | 'qr'>('geofence');
 
@@ -132,6 +136,7 @@ export default function PraktikanPresenceScreen() {
     []
   );
 
+  // Cocokkan sesi dengan titik laboratorium lalu hitung jarak live Haversine (meter) antara GPS perangkat dan lab.
   const laboratory = useMemo(
     () => (session ? findLaboratoryForSession(laboratories, session) : null),
     [laboratories, session]
@@ -145,6 +150,7 @@ export default function PraktikanPresenceScreen() {
     [position, laboratory]
   );
 
+  // Evaluasi kelayakan geofence: titik lab valid, perangkat di dalam radius, selisih jarak keluar, dan kendala izin/GPS.
   const radiusMeters = laboratory?.radiusMeter ?? 0;
   const hasLaboratoryPoint = Boolean(laboratory) && radiusMeters > 0;
   const insideRadius =
@@ -168,6 +174,7 @@ export default function PraktikanPresenceScreen() {
     </DetailScreen>
   );
 
+  // Penjaga fase muat & otorisasi: tampilkan state fallback/loading/error dan alihkan keluar jika bukan peserta praktikum.
   if (!practicumId) {
     return renderFallback();
   }
@@ -200,9 +207,12 @@ export default function PraktikanPresenceScreen() {
     return <Redirect href="/praktikan" />;
   }
 
+  // Hitung status efektif sesi (memadukan status manual asisten dan apakah jadwal sesi sudah lewat tanggal).
   const effectiveStatus = getEffectiveSessionStatus(session);
 
+  // Alur submit presensi GPS: validasi syarat bisnis -> ambil ulang GPS segar -> cek fake GPS & radius -> simpan ke Firestore.
   const handleSubmit = async () => {
+    // Guard awal: cegah submit ganda serta pastikan sesi open, belum tercatat hadir, dan tidak diblokir izin.
     if (!profile || !laboratory || submitting) {
       return;
     }
@@ -230,22 +240,26 @@ export default function PraktikanPresenceScreen() {
       return;
     }
 
+    // Pastikan radius geofence laboratorium valid (> 0 m) sebelum meminta bacaan koordinat GPS.
     if (laboratory.radiusMeter <= 0) {
       showToast('Radius laboratorium belum diatur oleh asisten.', 'error');
       return;
     }
 
+    // Kunci tombol lalu ambil ulang koordinat segar (timeout 12 detik) agar verifikasi memakai posisi terbaru.
     setSubmitting(true);
     try {
       // Baca ulang posisi: jarak yang tampil di layar bisa sudah berubah.
       const fresh = await getCurrentCoordinates({ timeoutMs: 12_000 });
 
+      // Tolak presensi jika OS mendeteksi koordinat berasal dari aplikasi lokasi palsu (fake GPS).
       if (fresh.mocked) {
         throw new Error(
           'Lokasi palsu terdeteksi. Nonaktifkan fake GPS sebelum melakukan presensi.'
         );
       }
 
+      // Hitung ulang jarak Haversine dari koordinat segar dan tolak bila pengguna sudah bergeser keluar radius lab.
       const freshDistance = distanceToLaboratory(fresh, laboratory);
 
       if (freshDistance > laboratory.radiusMeter) {
@@ -256,6 +270,7 @@ export default function PraktikanPresenceScreen() {
         );
       }
 
+      // Kirim presensi beserta bukti audit geofence (jarak dibulatkan, koordinat perangkat, dan status terverifikasi).
       const result = await handleRecordAttendance({
         praktikanId: profile.uid,
         praktikanName: profile.name,
@@ -268,6 +283,7 @@ export default function PraktikanPresenceScreen() {
         },
       });
 
+      // Tampilkan toast ringkasan hasil presensi (termasuk info terlambat & denda bila ada), lalu kembali ke detail sesi.
       showToast(
         result.fineAmount && result.fineAmount > 0
           ? `Kehadiran dicatat (${result.recordedAtDisplay} WIB · terlambat +${result.lateMinutes} mnt). Tagihan denda ${formatRupiah(result.fineAmount)} diterbitkan.`
@@ -281,6 +297,7 @@ export default function PraktikanPresenceScreen() {
         params: { sessionId: session.id, practicumId: practicum.id },
       });
     } catch (submitError) {
+      // Tampilkan pesan kegagalan dan segarkan posisi GPS agar indikator jarak di layar kembali sinkron.
       const message =
         submitError instanceof LocationServiceError || submitError instanceof Error
           ? submitError.message
@@ -288,14 +305,17 @@ export default function PraktikanPresenceScreen() {
       showToast(message, 'error');
       refresh();
     } finally {
+      // Lepas status submitting agar tombol dapat ditekan lagi bila terjadi kegagalan.
       setSubmitting(false);
     }
   };
 
+  // Turunkan label & status disabled tombol GPS berdasarkan urutan prioritas penghalang dari tertinggi ke terendah.
   const buttonState = (): { label: string; disabled: boolean; loading: boolean } => {
     if (attendanceLoading || leaveLoading) {
       return { label: 'Memuat status presensi…', disabled: true, loading: false };
     }
+    // Prioritas 1: Blokir jika praktikan sudah hadir atau sedang diblokir izin (approved/pending).
     if (myRecord) {
       return { label: 'Kehadiran sudah dicatat', disabled: true, loading: false };
     }
@@ -305,12 +325,14 @@ export default function PraktikanPresenceScreen() {
     if (hasPendingLeave) {
       return { label: 'Menunggu keputusan izin', disabled: true, loading: false };
     }
+    // Prioritas 2: Blokir bila sesi belum dibuka atau sudah ditutup.
     if (effectiveStatus === 'upcoming') {
       return { label: 'Sesi belum dibuka', disabled: true, loading: false };
     }
     if (effectiveStatus === 'closed') {
       return { label: 'Sesi telah ditutup', disabled: true, loading: false };
     }
+    // Prioritas 3: Blokir selama GPS/izin/titik lab belum siap, fake GPS terdeteksi, atau izin lokasi terblokir.
     if (locationLoading || permission === 'checking') {
       return { label: 'Membaca lokasi GPS…', disabled: true, loading: false };
     }
@@ -333,6 +355,7 @@ export default function PraktikanPresenceScreen() {
     if (!position) {
       return { label: 'Menunggu lokasi GPS…', disabled: true, loading: false };
     }
+    // Prioritas 4: Aktifkan tombol hanya jika jarak live perangkat berada di dalam radius geofence lab.
     if (!insideRadius) {
       return { label: 'Di luar radius laboratorium', disabled: true, loading: false };
     }
@@ -345,6 +368,7 @@ export default function PraktikanPresenceScreen() {
     <DetailScreen title="Presensi Sesi">
       <DraggableDetailSheet enabled={!submitting}>
         <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+          {/* Ringkasan jadwal sesi, nama praktikum, kelas, ruangan, dan badge status efektif */}
           <View style={styles.summary}>
             <View style={styles.rowBetween}>
               <Text style={[styles.date, { color: theme.textSecondary }]}>
@@ -360,6 +384,7 @@ export default function PraktikanPresenceScreen() {
             </Text>
           </View>
 
+          {/* Banner pemblokiran presensi saat praktikan memiliki izin pending atau approved */}
           {!myRecord && hasPendingLeave ? (
             <View
               accessibilityRole="alert"
@@ -389,6 +414,7 @@ export default function PraktikanPresenceScreen() {
             </View>
           ) : null}
 
+          {/* Pemilih metode verifikasi (Lokasi GPS vs Pindai QR) selama belum hadir & tidak diblokir izin */}
           {!myRecord && !leaveBlocked ? (
             <SegmentedControl<'geofence' | 'qr'>
               onChange={setMethod}
@@ -397,6 +423,7 @@ export default function PraktikanPresenceScreen() {
             />
           ) : null}
 
+          {/* Konten utama: kartu geofence & jarak live (mode GPS / sudah hadir) atau instruksi pemindaian QR */}
           {method === 'geofence' || myRecord ? (
             <>
               <View
@@ -440,6 +467,7 @@ export default function PraktikanPresenceScreen() {
                 </View>
               ) : null}
 
+              {/* Panel panduan kendala lokasi (GPS mati, izin ditolak, timeout, mock) + tombol minta izin/Pengaturan */}
               {!myRecord && issue ? (
                 <LocationStatusPanel
                   busy={locationLoading || permissionBusy}
@@ -515,6 +543,7 @@ export default function PraktikanPresenceScreen() {
 
         <View style={[styles.footer, { borderTopColor: theme.border }]}>
           <View style={styles.footerContent}>
+            {/* Aksi footer adaptif: panel sukses hadir -> arahkan ke tab Izin -> buka scanner QR -> submit presensi GPS */}
             {myRecord ? (
               <AttendanceSuccessPanel
                 lateMinutes={myRecord.lateMinutes}

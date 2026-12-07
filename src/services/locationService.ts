@@ -34,11 +34,13 @@ import type {
  * sehingga layar tidak perlu menebak isi pesan error platform.
  */
 
+// Konstanta radius bumi (WGS84 rata-rata), batas timeout GPS, dan ambang kelayakan cache lokasi terakhir.
 const EARTH_RADIUS_METERS = 6_371_008.8;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const LAST_KNOWN_MAX_AGE_MS = 60_000;
 const LAST_KNOWN_REQUIRED_ACCURACY_METERS = 100;
 
+// Error terstruktur dengan kode issue & flag settingsAvailable agar UI cukup memetakan ke banner/tombol Pengaturan.
 export class LocationServiceError extends Error {
   readonly issue: LocationIssue;
   /** True bila pengguna dapat memperbaiki masalah ini lewat Pengaturan. */
@@ -53,6 +55,7 @@ export class LocationServiceError extends Error {
 }
 
 function toLocationServiceError(error: unknown): LocationServiceError {
+  // Biarkan LocationServiceError apa adanya; bungkus error native lain menjadi 'unavailable' agar seragam.
   if (error instanceof LocationServiceError) {
     return error;
   }
@@ -62,6 +65,7 @@ function toLocationServiceError(error: unknown): LocationServiceError {
 }
 
 function assertFiniteCoordinate(value: number, label: string): void {
+  // Tolak NaN/Infinity lebih awal agar rumus Haversine tidak menghasilkan jarak yang menyesatkan.
   if (!Number.isFinite(value)) {
     throw new Error(`Koordinat ${label} tidak valid.`);
   }
@@ -77,22 +81,27 @@ export function calculateHaversineDistance(
   lat2: number,
   lon2: number
 ): number {
+  // Langkah 1: Validasi seluruh koordinat input agar pasti berupa angka hingga (finite).
   assertFiniteCoordinate(lat1, 'latitude awal');
   assertFiniteCoordinate(lon1, 'longitude awal');
   assertFiniteCoordinate(lat2, 'latitude tujuan');
   assertFiniteCoordinate(lon2, 'longitude tujuan');
 
+  // Langkah 2: Konversi selisih lintang & bujur dari derajat ke radian untuk trigonometri bola.
   const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
   const deltaLat = toRadians(lat2 - lat1);
   const deltaLon = toRadians(lon2 - lon1);
 
+  // Langkah 3: Hitung komponen Haversine 'a' (kuadrat setengah tali busur sudut pusat dua titik).
   const a =
     Math.sin(deltaLat / 2) ** 2 +
     Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(deltaLon / 2) ** 2;
 
+  // Langkah 4: Clamp 'a' ke [0, 1] untuk mencegah galat floating-point membuat Math.sqrt(1 - a) menjadi NaN.
   const clamped = Math.min(1, Math.max(0, a));
   const centralAngle = 2 * Math.atan2(Math.sqrt(clamped), Math.sqrt(1 - clamped));
 
+  // Langkah 5: Kalikan sudut pusat (radian) dengan jari-jari bumi untuk jarak permukaan dalam meter.
   return EARTH_RADIUS_METERS * centralAngle;
 }
 
@@ -115,12 +124,14 @@ export function roundDistanceMeters(distance: number): number {
 }
 
 export function isWithinRadius(distanceMeters: number, radiusMeters: number): boolean {
+  // Pastikan jarak valid (bukan NaN/Infinity) sebelum dibandingkan terhadap batas radius geofence.
   return Number.isFinite(distanceMeters) && distanceMeters <= radiusMeters;
 }
 
 /** Status izin foreground tanpa memunculkan dialog sistem. */
 export async function getLocationPermissionState(): Promise<LocationPermissionState> {
   try {
+    // Bedakan 'undetermined' (masih bisa munculkan dialog OS) dan 'denied' (ditolak permanen, harus ke Pengaturan).
     const response = await Location.getForegroundPermissionsAsync();
     if (response.granted) return 'granted';
     return response.canAskAgain ? 'undetermined' : 'denied';
@@ -135,10 +146,12 @@ export async function getLocationPermissionState(): Promise<LocationPermissionSt
  */
 export async function requestLocationPermission(): Promise<boolean> {
   try {
+    // Cek status izin terkini dulu agar tidak memicu dialog ulang jika sudah diizinkan atau ditolak permanen.
     const current = await Location.getForegroundPermissionsAsync();
     if (current.granted) return true;
     if (!current.canAskAgain) return false;
 
+    // Minta izin foreground ke OS dan kembalikan boolean agar UI bisa menampilkan panduan tanpa crash.
     const response = await Location.requestForegroundPermissionsAsync();
     return response.granted;
   } catch (error) {
@@ -157,6 +170,7 @@ export async function isLocationServicesEnabled(): Promise<boolean> {
 
 /** Membuka Pengaturan aplikasi; tidak tersedia di web (diatur lewat browser). */
 export async function openDeviceSettings(): Promise<void> {
+  // Lewati di web karena pengaturan izin lokasi browser tidak bisa dibuka secara programatis lewat Linking.
   if (Platform.OS === 'web') {
     return;
   }
@@ -169,6 +183,7 @@ export async function openDeviceSettings(): Promise<void> {
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
+    // Pasang batas waktu agar pembacaan GPS tidak menggantung selamanya saat sinyal lemah/dalam ruangan.
     const timer = setTimeout(() => {
       reject(
         new LocationServiceError(
@@ -178,6 +193,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
       );
     }, timeoutMs);
 
+    // Bersihkan timer begitu promise selesai atau gagal supaya tidak terjadi kebocoran timer.
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -192,6 +208,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 function mapPosition(location: Location.LocationObject): DevicePosition {
+  // Normalisasi objek expo-location ke DevicePosition termasuk flag deteksi lokasi palsu (mocked).
   return {
     latitude: location.coords.latitude,
     longitude: location.coords.longitude,
@@ -217,6 +234,7 @@ export async function getCurrentCoordinates(options?: {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const allowLastKnown = options?.allowLastKnown ?? true;
 
+  // Tahap 1: Pastikan izin lokasi foreground sudah granted; jika belum, lempar error dengan akses ke Pengaturan.
   let permission: LocationPermissionState;
   try {
     permission = await getLocationPermissionState();
@@ -232,6 +250,7 @@ export async function getCurrentCoordinates(options?: {
     );
   }
 
+  // Tahap 2: Cek apakah layanan GPS perangkat aktif (fallback true bila OS gagal dicek agar tetap mencoba baca).
   const servicesEnabled = await isLocationServicesEnabled().catch(() => true);
   if (!servicesEnabled) {
     throw new LocationServiceError(
@@ -241,6 +260,7 @@ export async function getCurrentCoordinates(options?: {
     );
   }
 
+  // Tahap 3: Minta koordinat GPS segar berakurasi tinggi yang dibatasi timeout.
   try {
     const location = await withTimeout(
       Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }),
@@ -250,6 +270,7 @@ export async function getCurrentCoordinates(options?: {
   } catch (error) {
     const mapped = toLocationServiceError(error);
 
+    // Fallback: bila baca live gagal/timeout, coba pakai cache lokasi terakhir OS (usia <= 60 dtk & akurasi <= 100 m).
     if (allowLastKnown) {
       const lastKnown = await Location.getLastKnownPositionAsync({
         maxAge: LAST_KNOWN_MAX_AGE_MS,
@@ -261,6 +282,7 @@ export async function getCurrentCoordinates(options?: {
       }
     }
 
+    // Pertahankan kode 'timeout' agar UI menampilkan panduan sinyal GPS; selain itu samakan menjadi 'unavailable'.
     if (mapped.issue === 'timeout') {
       throw mapped;
     }
@@ -281,6 +303,7 @@ export async function watchPosition(
   onError?: (error: LocationServiceError) => void
 ): Promise<() => void> {
   try {
+    // Pantau perubahan lokasi secara berkala (minimal tiap 3 detik atau bergeser 5 meter) untuk pembaruan jarak live.
     const subscription = await Location.watchPositionAsync(
       {
         accuracy: Location.Accuracy.High,
@@ -292,6 +315,7 @@ export async function watchPosition(
 
     return () => subscription.remove();
   } catch (error) {
+    // Teruskan error terstruktur ke pemanggil dan kembalikan cleanup no-op agar aman dipanggil saat komponen unmount.
     onError?.(toLocationServiceError(error));
     return () => {};
   }

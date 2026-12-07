@@ -64,6 +64,7 @@ const MONTHS_FULL_ID = [
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function toValidMidnightTimestamp(year: number, monthIndex: number, day: number): number {
+  // Tolak nilai tanggal di luar rentang wajar lebih awal; kembalikan Infinity agar data rusak jatuh ke urutan paling akhir saat sorting.
   if (
     !Number.isInteger(year) ||
     !Number.isInteger(monthIndex) ||
@@ -78,6 +79,7 @@ function toValidMidnightTimestamp(year: number, monthIndex: number, day: number)
     return Number.POSITIVE_INFINITY;
   }
 
+  // Verifikasi ulang komponen Date karena JS otomatis menggeser tanggal mustahil (mis. 31 Feb -> 3 Mar).
   const constructed = new Date(year, monthIndex, day);
   if (
     constructed.getFullYear() !== year ||
@@ -91,6 +93,7 @@ function toValidMidnightTimestamp(year: number, monthIndex: number, day: number)
 }
 
 export function getStartOfDayTimestamp(reference = new Date()): number {
+  // Normalisasi waktu ke pukul 00:00:00 waktu lokal agar perbandingan tanggal kalender tidak terpengaruh jam/menit saat ini.
   return new Date(
     reference.getFullYear(),
     reference.getMonth(),
@@ -109,6 +112,7 @@ export function getStartOfDayTimestamp(reference = new Date()): number {
  */
 export function parseSessionDate(date: string): number {
   const trimmed = date.trim();
+  // String kosong mengembalikan Infinity sebagai penanda "tak bisa diparse" sekaligus agar ditaruh di bawah saat pengurutan.
   if (!trimmed) {
     return Number.POSITIVE_INFINITY;
   }
@@ -136,6 +140,7 @@ export function parseSessionDate(date: string): number {
   }
 
   // 3. Format teks DD MMM YYYY / DD MMMM YYYY (mis. "Senin, 26 Okt 2026")
+  // Pencocokan 3 huruf pertama bulan di peta MONTHS menangani singkatan maupun nama bulan penuh (ID & EN) sekaligus.
   const textMatch = /(\d{1,2})\s+([A-Za-z]+)\.?\s+(\d{4})/.exec(trimmed);
   if (textMatch) {
     const month = MONTHS[textMatch[2].slice(0, 3).toLowerCase()];
@@ -152,11 +157,13 @@ export function parseSessionDate(date: string): number {
  * agar "8:00" selalu terurut sebelum "10:00".
  */
 export function parseSessionTimeMinutes(time: string): number {
+  // Terima pemisah titik dua (:) maupun titik (.) yang umum dipakai pada input jadwal Indonesia.
   const match = /^(\d{1,2})[:.](\d{2})$/.exec(time.trim());
   if (!match) {
     return Number.POSITIVE_INFINITY;
   }
 
+  // Validasi batas jam 24-jam (0-23) dan menit (0-59) sebelum dikonversi ke total menit untuk sorting & cek bentrok.
   const hours = Number(match[1]);
   const minutes = Number(match[2]);
   if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
@@ -172,6 +179,7 @@ export function formatTimestampDisplay(midnightMs: number): string {
 }
 
 export function formatShortDateLabel(midnightMs: number, now = new Date()): string {
+  // Gunakan selisih hari terhadap tengah malam hari ini agar label cepat menampilkan "Hari ini", "Besok", atau "Kemarin".
   const today = getStartOfDayTimestamp(now);
   const diffDays = Math.round((midnightMs - today) / DAY_MS);
   if (diffDays === 0) return 'Hari ini';
@@ -198,6 +206,7 @@ export function formatSessionDateDisplay(date: string): string {
     return 'Tanggal belum diatur';
   }
 
+  // Jika tanggal tidak bisa diparse, tampilkan string aslinya agar data dari Firestore tetap terlihat tanpa error.
   const parsed = parseSessionDate(trimmed);
   if (!Number.isFinite(parsed)) {
     return trimmed;
@@ -221,6 +230,7 @@ export function getRelativeDateLabel(date: string, now = new Date()): string | n
     return null;
   }
 
+  // Math.round mencegah selisih meleset 1 jam bila terjadi perubahan zona waktu/DST.
   const today = getStartOfDayTimestamp(now);
   const diffDays = Math.round((parsed - today) / DAY_MS);
 
@@ -232,6 +242,7 @@ export function getRelativeDateLabel(date: string, now = new Date()): string | n
 
 /** Kunci kanonis untuk mengelompokkan sesi pada hari kalender yang sama. */
 export function getSessionDateGroupKey(date: string): string {
+  // Pakai timestamp tengah malam sebagai kunci utama supaya "2026-10-26" dan "Senin, 26 Okt 2026" tergabung di grup hari yang sama.
   const parsed = parseSessionDate(date);
   if (Number.isFinite(parsed)) {
     return `ts:${parsed}`;
@@ -240,6 +251,7 @@ export function getSessionDateGroupKey(date: string): string {
 }
 
 export function compareSessions(a: Session, b: Session): number {
+  // Urutan bertingkat 1: bandingkan tanggal kalender lebih dulu secara kronologis.
   const dateA = parseSessionDate(a.date);
   const dateB = parseSessionDate(b.date);
 
@@ -247,6 +259,7 @@ export function compareSessions(a: Session, b: Session): number {
     return dateA < dateB ? -1 : 1;
   }
 
+  // Urutan bertingkat 2: pada tanggal yang sama, urutkan berdasarkan menit jam mulai (fallback teks bila jam gagal diparse).
   const startA = parseSessionTimeMinutes(a.startTime);
   const startB = parseSessionTimeMinutes(b.startTime);
   if (startA !== startB) {
@@ -258,6 +271,7 @@ export function compareSessions(a: Session, b: Session): number {
     return byStartText;
   }
 
+  // Urutan bertingkat 3: tie-breaker berdasarkan jam selesai lalu ID dokumen agar urutan daftar selalu deterministik.
   const endA = parseSessionTimeMinutes(a.endTime);
   const endB = parseSessionTimeMinutes(b.endTime);
   if (endA !== endB) {
@@ -280,6 +294,7 @@ export function isSessionPast(session: Session, now = new Date()): boolean {
     return false;
   }
 
+  // Cek hari kalender dulu: kemarin atau sebelumnya pasti lewat, besok atau seterusnya pasti belum.
   const todayMidnight = getStartOfDayTimestamp(now);
   if (midnight < todayMidnight) {
     return true;
@@ -288,6 +303,7 @@ export function isSessionPast(session: Session, now = new Date()): boolean {
     return false;
   }
 
+  // Khusus sesi hari ini, bandingkan waktu sekarang dengan jam selesai (atau jam mulai jika jam selesai tak valid).
   const endMinutes = parseSessionTimeMinutes(session.endTime);
   const referenceMinutes = Number.isFinite(endMinutes)
     ? endMinutes
@@ -308,6 +324,7 @@ export function isSessionDateBeforeToday(date: string, now = new Date()): boolea
   if (!Number.isFinite(midnight)) {
     return false;
   }
+  // Hanya sesi dari hari sebelumnya (< 00:00 hari ini) yang dianggap lewat tanggal agar sesi hari ini tetap fleksibel dibuka/tutup asisten.
   return midnight < getStartOfDayTimestamp(now);
 }
 
@@ -316,6 +333,7 @@ export function isSessionDateBeforeToday(date: string, now = new Date()): boolea
  * namun tanggal jadwalnya sudah lewat dari hari ini sehingga harus otomatis ditutup.
  */
 export function isSessionOverdue(session: Session, now = new Date()): boolean {
+  // Menjadi kondisi tunggal pemicu auto-close di scheduleService sekaligus dasar status efektif di UI.
   return session.status !== 'closed' && isSessionDateBeforeToday(session.date, now);
 }
 
@@ -327,6 +345,7 @@ export function getEffectiveSessionStatus(
   session: Session,
   now = new Date()
 ): SessionStatus {
+  // Override instan di sisi klien agar Praktikan/Aslab langsung melihat status 'closed' meski proses autoCloseOverdueSessions oleh Asisten belum berjalan.
   if (isSessionOverdue(session, now)) {
     return 'closed';
   }
@@ -338,5 +357,6 @@ export function getEffectiveSessionStatus(
  * Menjamin invarian: Aktif + Selesai === Semua.
  */
 export function isSessionActiveNow(session: Session, now = new Date()): boolean {
+  // Diturunkan langsung dari getEffectiveSessionStatus agar tab Aktif dan tab Selesai tidak pernah tumpang tindih.
   return getEffectiveSessionStatus(session, now) !== 'closed';
 }

@@ -21,6 +21,7 @@ export async function requireFirebaseAuth(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  // Pastikan header Authorization hadir dan menggunakan skema standar "Bearer <token>".
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({
@@ -29,6 +30,7 @@ export async function requireFirebaseAuth(
     return;
   }
 
+  // Ekstrak string ID Token setelah prefix "Bearer " dan tolak 401 bila kosong.
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
     res.status(401).json({ error: 'Token autentikasi Firebase kosong.' });
@@ -36,11 +38,13 @@ export async function requireFirebaseAuth(
   }
 
   try {
+    // Verifikasi keaslian dan masa berlaku token ke Firebase Admin Auth, lalu simpan UID & email pada request.
     const decoded = await getAdminAuth().verifyIdToken(idToken);
     req.authUid = decoded.uid;
     req.authEmail = decoded.email;
     next();
   } catch (error) {
+    // Tolak akses dengan 401 jika verifikasi token gagal (kedaluwarsa, rusak, atau palsu).
     console.warn(
       '[AuthMiddleware] Verifikasi Firebase ID Token gagal:',
       error instanceof Error ? error.message : error

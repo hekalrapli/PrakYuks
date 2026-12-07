@@ -200,6 +200,8 @@ const NEUTRAL_PHRASES = [
 ] as const;
 
 function normalizeText(text: string): string {
+  // Seragamkan teks: huruf kecil, buang tanda baca, pangkas huruf berulang berlebihan,
+  // lalu ekspansi kata gaul/singkatan lewat kamus SLANG_EXPANSIONS.
   const words = text
     .toLowerCase()
     // buang tanda baca & karakter non-alfanumerik
@@ -213,10 +215,12 @@ function normalizeText(text: string): string {
     .join(' ');
 
   // ganti frasa multi-kata hasil ekspansi (mis. "rs" -> "rumah sakit")
+  // Bungkus dengan spasi di awal & akhir agar pencocokan frasa memakai batas kata utuh (mencegah false positive substring).
   return ` ${words.replace(/\s+/g, ' ').trim()} `;
 }
 
 function countMatches(paddedText: string, phrases: readonly string[]): string[] {
+  // Cocokkan frasa kamus pada batas kata utuh (` ${phrase} `) dan deduplikasi via Set agar tiap frasa dihitung sekali.
   const matches: string[] = [];
   const seen = new Set<string>();
 
@@ -231,6 +235,7 @@ function countMatches(paddedText: string, phrases: readonly string[]): string[] 
 }
 
 function clampConfidence(value: number): number {
+  // Batasi skor keyakinan di rentang [0.40, 0.95] (2 desimal) agar prediksi rule-based tidak mengklaim kepastian 100%.
   return Math.min(0.95, Math.max(0.4, Math.round(value * 100) / 100));
 }
 
@@ -245,12 +250,15 @@ function clampConfidence(value: number): number {
  * - Tidak ada yang cocok                 -> netral (ambigu)
  */
 export function analyzeIzinReason(reason: string): IzinAnalysis {
+  // Langkah 1: Normalisasi teks alasan mentah agar variasi ejaan, tanda baca, dan slang terbaca konsisten.
   const text = normalizeText(reason);
 
+  // Langkah 2: Cocokkan teks ke tiga kamus berbobot (kuat/darurat, negatif/menghindar, dan netral/umum).
   const strongMatches = countMatches(text, STRONG_PHRASES);
   const negativeMatches = countMatches(text, NEGATIVE_PHRASES);
   const neutralMatches = countMatches(text, NEUTRAL_PHRASES);
 
+  // Langkah 3a: Hanya frasa kuat yang cocok -> kategori 'positif'; confidence mulai 0.70 dan naik +0.05 per kecocokan tambahan.
   if (strongMatches.length > 0 && negativeMatches.length === 0) {
     return {
       category: 'positif',
@@ -260,6 +268,7 @@ export function analyzeIzinReason(reason: string): IzinAnalysis {
     };
   }
 
+  // Langkah 3b: Hanya frasa menghindar yang cocok -> kategori 'negatif'; confidence dasar 0.72 + 0.05 per frasa tambahan.
   if (negativeMatches.length > 0 && strongMatches.length === 0) {
     return {
       category: 'negatif',
@@ -269,11 +278,13 @@ export function analyzeIzinReason(reason: string): IzinAnalysis {
     };
   }
 
+  // Langkah 3c: Sinyal kuat & negatif muncul bersamaan -> turunkan ke 'netral' (0.50) agar Asprak meninjau manual.
   if (strongMatches.length > 0 && negativeMatches.length > 0) {
     // Alasan campuran (mis. menyebut sakit tetapi juga mager) -> ambigu.
     return { category: 'netral', confidence: 0.5, strongMatches, negativeMatches };
   }
 
+  // Langkah 3d: Tidak ada sinyal kuat/negatif -> fallback 'netral'; confidence 0.55 jika ada kata umum, atau 0.45 jika ambigu.
   return {
     category: 'netral',
     confidence: neutralMatches.length > 0 ? 0.55 : 0.45,

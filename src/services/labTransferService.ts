@@ -46,6 +46,7 @@ export interface TransferPracticumMembersResult {
 const USER_FETCH_CONCURRENCY = 8;
 
 function mapUserProfileDoc(uid: string, data: DocumentData): UserProfile | null {
+  // Pastikan hanya dokumen user dengan role yang dikenali sistem yang dipetakan ke UserProfile.
   if (
     data.role !== 'praktikan' &&
     data.role !== 'asisten' &&
@@ -71,9 +72,11 @@ async function runWithConcurrency<T>(
     return [];
   }
 
+  // Siapkan array hasil terurut dan cursor bersama agar tiap worker mengambil tugas tanpa bentrok.
   const results: T[] = new Array(tasks.length);
   let cursor = 0;
 
+  // Jalankan maksimal N worker (default 8) secara paralel untuk membatasi jumlah baca Firestore bersamaan.
   async function worker() {
     while (cursor < tasks.length) {
       const index = cursor;
@@ -94,6 +97,7 @@ async function runWithConcurrency<T>(
 export async function fetchUsersByIds(
   uids: string[]
 ): Promise<Map<string, UserProfile>> {
+  // Bersihkan spasi dan hilangkan duplikasi UID agar setiap dokumen user hanya dibaca sekali.
   const uniqueUids = Array.from(
     new Set(uids.map((uid) => uid.trim()).filter(Boolean))
   );
@@ -103,6 +107,7 @@ export async function fetchUsersByIds(
     return profiles;
   }
 
+  // Ambil dokumen profil secara paralel terbatas (konkurensi 8) dan simpan yang valid ke Map hasil.
   await runWithConcurrency(
     uniqueUids.map((uid) => async () => {
       try {
@@ -129,9 +134,11 @@ export async function fetchUsersByIds(
  */
 export async function fetchAslabUsers(): Promise<UserProfile[]> {
   try {
+    // Query akun ber-role 'aslab' dengan batas limit(50) sesuai aturan keamanan (Security Rules) Firestore.
     const snap = await getDocs(
       query(collection(db, 'users'), where('role', '==', 'aslab'), limit(50))
     );
+    // Petakan profil Aslab yang valid lalu urutkan berdasarkan nama secara alfabetis (lokal Indonesia).
     const list: UserProfile[] = [];
     snap.forEach((docSnap) => {
       const mapped = mapUserProfileDoc(docSnap.id, docSnap.data());
@@ -154,6 +161,7 @@ export async function fetchAslabUsers(): Promise<UserProfile[]> {
 export async function transferLabMembers(
   params: TransferPracticumMembersParams
 ): Promise<TransferPracticumMembersResult> {
+  // Validasi input dasar: lab asal & tujuan wajib terisi, tidak boleh sama, dan minimal ada 1 anggota dipilih.
   const sourcePracticumId = params.sourcePracticumId.trim();
   const targetPracticumId = params.targetPracticumId.trim();
   const uniqueMemberUids = Array.from(
@@ -175,6 +183,7 @@ export async function transferLabMembers(
   }
 
   try {
+    // Baca dokumen lab asal dan tujuan secara paralel untuk memastikan keduanya masih ada dan datanya terbaru.
     const sourceRef = doc(db, 'practicums', sourcePracticumId);
     const targetRef = doc(db, 'practicums', targetPracticumId);
     const [sourceSnap, targetSnap] = await Promise.all([
@@ -189,6 +198,7 @@ export async function transferLabMembers(
       throw new Error('Lab praktikum tujuan tidak ditemukan.');
     }
 
+    // Pilih array anggota sesuai jenis transfer (studentIds/assistantIds) dan saring hanya UID yang masih ada di lab asal.
     const sourcePrac = mapPracticum(sourceSnap.id, sourceSnap.data());
     const targetPrac = mapPracticum(targetSnap.id, targetSnap.data());
 
@@ -208,6 +218,7 @@ export async function transferLabMembers(
       );
     }
 
+    // Susun daftar anggota baru: keluarkan UID dari lab asal dan tambahkan ke lab tujuan tanpa duplikasi.
     const movableSet = new Set(movableUids);
     const nextSourceList = sourceList.filter((uid) => !movableSet.has(uid));
 
@@ -224,6 +235,8 @@ export async function transferLabMembers(
       }
     });
 
+    // Perbarui kedua dokumen lab secara atomik via writeBatch agar transfer tidak pernah setengah jalan
+    // (jadwal dan subkoleksi sessions sengaja tidak ikut dipindahkan).
     const batch = writeBatch(db);
     if (params.kind === 'praktikan') {
       batch.update(sourceRef, {
@@ -235,6 +248,7 @@ export async function transferLabMembers(
         updatedAt: serverTimestamp(),
       });
     } else {
+      // Khusus asprak, hitung ulang label assistantName dan assistantId utama pada lab asal maupun tujuan.
       const [sourceAssistantName, targetAssistantName] = await Promise.all([
         resolveAssistantDisplayName(nextSourceList),
         resolveAssistantDisplayName(nextTargetList),
@@ -255,6 +269,7 @@ export async function transferLabMembers(
 
     await batch.commit();
 
+    // Bentuk label nama lab yang mudah dibaca lalu kembalikan ringkasan jumlah anggota yang dipindahkan.
     const sourceLabel = sourcePrac.className
       ? `${sourcePrac.name} (${sourcePrac.className})`
       : sourcePrac.name;
@@ -281,6 +296,7 @@ export async function reassignLabManager(params: {
   practicumId: string;
   nextAslabUid: string;
 }): Promise<{ practicumName: string }> {
+  // Pastikan ID lab praktikum dan UID Aslab pengganti sudah terisi sebelum membaca Firestore.
   const practicumId = params.practicumId.trim();
   const nextAslabUid = params.nextAslabUid.trim();
 
@@ -289,6 +305,7 @@ export async function reassignLabManager(params: {
   }
 
   try {
+    // Baca dokumen lab dan akun tujuan secara paralel untuk verifikasi keberadaan lab, role 'aslab', dan mencegah pindah ke orang yang sama.
     const pracRef = doc(db, 'practicums', practicumId);
     const [pracSnap, aslabSnap] = await Promise.all([
       getDoc(pracRef),
@@ -307,6 +324,7 @@ export async function reassignLabManager(params: {
       throw new Error('Aslab tersebut sudah menjadi penanggung jawab lab praktikum ini.');
     }
 
+    // Perbarui hanya field managedByAslabId & updatedAt tanpa menyentuh anggota maupun jadwal/sesi praktikum.
     await updateDoc(pracRef, {
       managedByAslabId: nextAslabUid,
       updatedAt: serverTimestamp(),

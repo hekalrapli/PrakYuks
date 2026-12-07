@@ -44,13 +44,16 @@ const FALLBACK_ZOOM = 14;
 const INITIAL_FOCUS_ZOOM = 16;
 const RECENTER_ZOOM = 17;
 
+// Parser defensif untuk pesan JSON dari WebView (postMessage) agar payload asing tidak menyebabkan crash.
 function parseOsmMessage(raw: string): OsmMapMessage | null {
   try {
     const parsed: unknown = JSON.parse(raw);
+    // Guard: pastikan payload berupa objek valid yang memiliki properti 'type'.
     if (!parsed || typeof parsed !== 'object' || !('type' in parsed)) {
       return null;
     }
 
+    // Petakan 3 jenis pesan resmi dari skrip Leaflet: 'ready', 'selectLab', dan 'scriptError'.
     const type = (parsed as { type: unknown }).type;
     if (type === 'ready') {
       return { type: 'ready' };
@@ -74,6 +77,7 @@ function parseOsmMessage(raw: string): OsmMapMessage | null {
     }
     return null;
   } catch {
+    // Abaikan pesan non-JSON (mis. pesan internal browser/skrip lain) tanpa mengganggu aplikasi.
     return null;
   }
 }
@@ -99,6 +103,7 @@ export function LabMapView({
   const { scheme } = useThemeMode();
   const webViewRef = useRef<WebView<object> | null>(null);
 
+  // webViewKey memaksa remount WebView saat retry/crash; mapStatus melacak status muat untuk generasi key aktif.
   const [webViewKey, setWebViewKey] = useState(0);
   const [mapStatus, setMapStatus] = useState<{
     key: number;
@@ -106,6 +111,7 @@ export function LabMapView({
     errorMessage?: string;
   }>({ key: 0, status: 'loading' });
 
+  // Konversi token tema aplikasi (light/dark) agar styling Leaflet, popup, dan halo GPS ikut konsisten.
   const mapColors = useMemo<OsmMapThemeColors>(
     () => ({
       scheme,
@@ -126,6 +132,7 @@ export function LabMapView({
   // HTML statis dibuat sekali saat mount (dan saat user menekan Muat ulang),
   // sedangkan seluruh pembaruan data & tema dikirim via `injectJavaScript`.
   const [initialHtml] = useState<string>(() => {
+    // Prioritas kamera awal peta: lokasi GPS pengguna -> lab pertama -> koordinat fallback kampus.
     const initialView: OsmMapInitialView = userPosition
       ? {
           latitude: userPosition.latitude,
@@ -150,6 +157,7 @@ export function LabMapView({
     return buildOsmMapHtml(initialView, mapColors);
   });
 
+  // Cocokkan mapStatus.key === webViewKey agar status dari instance WebView lama tidak bocor setelah retry.
   const isReady = mapStatus.key === webViewKey && mapStatus.status === 'ready';
   const isLoading = mapStatus.key !== webViewKey || mapStatus.status === 'loading';
   const loadError =
@@ -157,6 +165,7 @@ export function LabMapView({
       ? mapStatus.errorMessage ?? 'Gagal memuat peta OpenStreetMap.'
       : null;
 
+  // Kemas data lab, marker terpilih, lokasi GPS, dan warna tema menjadi 1 payload untuk disinkronkan ke WebView.
   const statePayload = useMemo<OsmMapStatePayload>(
     () => ({
       laboratories: laboratories.map((lab) => ({
@@ -180,7 +189,9 @@ export function LabMapView({
     [laboratories, selectedLabId, userPosition, mapColors]
   );
 
+  // Bridge React Native -> WebView: kirim pembaruan marker, GPS, & tema via injectJavaScript tanpa reload HTML.
   useEffect(() => {
+    // Guard: tunda injeksi sampai skrip Leaflet mengirim event 'ready' agar __PRAKYUKS_MAP__ sudah tersedia.
     if (!isReady) {
       return;
     }
@@ -191,6 +202,7 @@ export function LabMapView({
     );
   }, [isReady, statePayload]);
 
+  // Bridge WebView -> React Native: terima event 'ready', 'scriptError', atau 'selectLab' saat marker diketuk.
   const handleMessage = (event: WebViewMessageEvent) => {
     const message = parseOsmMessage(event.nativeEvent.data);
     if (!message) {
@@ -211,6 +223,7 @@ export function LabMapView({
       return;
     }
 
+    // Petakan labId dari WebView kembali ke objek Laboratory terbaru sebelum diteruskan ke layar induk.
     if (message.type === 'selectLab') {
       if (!message.labId) {
         onSelectLaboratory(null);
@@ -221,10 +234,12 @@ export function LabMapView({
     }
   };
 
+  // Remount WebView dengan menaikkan key saat pengguna menekan coba ulang atau proses render OS crash.
   const handleRetry = () => {
     setWebViewKey((current) => current + 1);
   };
 
+  // Kirim perintah focusPoint ke Leaflet via injectJavaScript untuk memusatkan peta ke titik GPS pengguna.
   const recenterToUser = () => {
     if (!userPosition || !isReady) {
       return;
@@ -234,6 +249,7 @@ export function LabMapView({
     );
   };
 
+  // Memoize source HTML agar re-render komponen tidak memicu WebView memuat ulang halaman peta dari awal.
   const webViewSource = useMemo(
     () => ({ html: initialHtml, baseUrl: OSM_MAP_BASE_URL }),
     [initialHtml]
@@ -241,6 +257,7 @@ export function LabMapView({
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
+      {/* WebView merender peta Leaflet + OpenStreetMap; remount otomatis jika proses render OS terhenti */}
       <WebView<object>
         key={webViewKey}
         ref={webViewRef}
@@ -261,6 +278,7 @@ export function LabMapView({
         onRenderProcessGone={handleRetry}
         onShouldStartLoadWithRequest={(request) => {
           const url = request.url;
+          // Izinkan hanya halaman awal peta; tautan eksternal (mis. atribusi OSM) dibuka di browser OS.
           if (!url || url === 'about:blank' || url.startsWith(OSM_MAP_BASE_URL)) {
             return true;
           }
@@ -279,6 +297,7 @@ export function LabMapView({
         style={[styles.webView, { backgroundColor: theme.background }]}
       />
 
+      {/* Overlay loading menutup WebView sementara Leaflet dan tile peta awal sedang diinisialisasi */}
       {isLoading ? (
         <View
           pointerEvents="none"
@@ -287,12 +306,14 @@ export function LabMapView({
         </View>
       ) : null}
 
+      {/* Overlay error menampilkan pesan kegagalan koneksi peta beserta tombol muat ulang */}
       {loadError ? (
         <View style={[styles.overlay, { backgroundColor: theme.background }]}>
           <ErrorState message={loadError} onRetry={handleRetry} />
         </View>
       ) : null}
 
+      {/* Tombol mengambang untuk memusatkan kamera peta kembali ke koordinat GPS pengguna */}
       {userPosition && isReady ? (
         <Pressable
           accessibilityLabel="Pusatkan peta ke lokasi saya"

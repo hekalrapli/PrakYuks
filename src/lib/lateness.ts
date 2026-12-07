@@ -27,6 +27,7 @@ export function parseSessionDateTime(
   sessionDate: string,
   startTime: string
 ): Date | null {
+  // Langkah 1: Urai tanggal sesi memakai parser lokal terlebih dahulu, lalu fallback ke Date.parse (ISO).
   const baseMillis = parseSessionDate(sessionDate);
   let year: number;
   let month: number;
@@ -48,10 +49,12 @@ export function parseSessionDateTime(
     day = d.getDate();
   }
 
+  // Langkah 2: Konversi jam mulai ("HH:mm" / "HH.mm") ke jam & menit (default 08:00 bila tidak valid).
   const startMinutes = parseSessionTimeMinutes(startTime);
   const hours = Number.isFinite(startMinutes) ? Math.floor(startMinutes / 60) : 8;
   const minutes = Number.isFinite(startMinutes) ? startMinutes % 60 : 0;
 
+  // Langkah 3: Susun objek Date waktu lokal dengan detik dan milidetik dinolkan agar perbandingan stabil.
   return new Date(year, month, day, hours, minutes, 0, 0);
 }
 
@@ -75,6 +78,7 @@ export function calculateLateness(params: {
   const { sessionDate, startTime, recordedAt, gracePeriodMinutes, openedAt } =
     params;
 
+  // Langkah 1: Sanitasi grace period menjadi bilangan bulat >= 0 (default 15 menit bila tidak diatur).
   const grace =
     typeof gracePeriodMinutes === 'number' &&
     Number.isFinite(gracePeriodMinutes) &&
@@ -82,6 +86,7 @@ export function calculateLateness(params: {
       ? Math.round(gracePeriodMinutes)
       : 15;
 
+  // Langkah 2: Tentukan waktu mulai sesi dari jadwal; fallback ke openedAt atau waktu saat ini jika gagal diurai.
   let sessionStartAt = parseSessionDateTime(sessionDate, startTime);
 
   if (!sessionStartAt || Number.isNaN(sessionStartAt.getTime())) {
@@ -96,6 +101,7 @@ export function calculateLateness(params: {
     }
   }
 
+  // Langkah 3: Hitung batas akhir tepat waktu (sessionStartAt + grace) dan ubah waktu presensi ke epoch ms.
   const deadlineAt = new Date(sessionStartAt.getTime() + grace * 60 * 1000);
 
   const recordedTime =
@@ -105,6 +111,7 @@ export function calculateLateness(params: {
         ? recordedAt
         : Date.now();
 
+  // Langkah 4: Presensi tepat di atau sebelum deadline (<= deadlineAt) dianggap tepat waktu dan bebas denda.
   if (recordedTime <= deadlineAt.getTime()) {
     return {
       punctualityStatus: 'on_time',
@@ -115,6 +122,7 @@ export function calculateLateness(params: {
     };
   }
 
+  // Langkah 5: Lewat deadline -> bulatkan selisih ke atas (minimal 1 menit) agar keterlambatan detik tetap tercatat.
   const diffMs = recordedTime - deadlineAt.getTime();
   const lateMinutes = Math.max(1, Math.ceil(diffMs / (60 * 1000)));
 
@@ -135,12 +143,14 @@ export function getDeterministicFineId(
   sessionId: string,
   praktikanId: string
 ): string {
+  // Trim dan gabungkan sessionId + praktikanId agar setiap keterlambatan 1 praktikan per sesi selalu merujuk ke 1 dokumen.
   const cleanSid = String(sessionId ?? '').trim();
   const cleanUid = String(praktikanId ?? '').trim();
   return `${cleanSid}_${cleanUid}`;
 }
 
 export function formatLateMinutes(lateMinutes: number): string {
+  // Format ringkas untuk badge UI: 'Tepat Waktu' jika 0, atau '+N mnt' bila terlambat.
   if (lateMinutes <= 0) return 'Tepat Waktu';
   return `+${lateMinutes} mnt`;
 }

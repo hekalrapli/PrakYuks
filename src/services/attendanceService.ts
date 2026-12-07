@@ -61,6 +61,7 @@ export interface RecordAttendanceResult {
  */
 export function formatTimestampToTime(ts: unknown): string {
   if (!ts) return '--:--';
+  // Normalisasi beragam bentuk timestamp (Firestore Timestamp, Date, epoch ms, string, atau objek serialisasi) ke Date.
   let date: Date;
   if (ts instanceof Timestamp) {
     date = ts.toDate();
@@ -87,6 +88,7 @@ export function formatTimestampToTime(ts: unknown): string {
     return '--:--';
   }
 
+  // Kembalikan placeholder bila Date tidak valid; selain itu format menjadi HH:mm dua digit.
   if (isNaN(date.getTime())) return '--:--';
 
   const hours = String(date.getHours()).padStart(2, '0');
@@ -95,6 +97,7 @@ export function formatTimestampToTime(ts: unknown): string {
 }
 
 function parseTimestampValue(value: unknown): FirestoreTimestamp {
+  // Saring tipe nilai timestamp mentah dari Firestore agar aman sesuai tipe union FirestoreTimestamp.
   if (
     value === null ||
     value === undefined ||
@@ -121,6 +124,7 @@ function parseTimestampValue(value: unknown): FirestoreTimestamp {
  * agar daftar riwayat dapat diurutkan dengan benar.
  */
 export function timestampToMillis(value: unknown): number {
+  // Ubah semua variasi tipe waktu ke epoch milidetik (0 jika tidak valid) untuk pengurutan kronologis.
   if (!value) return 0;
   if (value instanceof Timestamp) return value.toMillis();
   if (value instanceof Date) return value.getTime();
@@ -179,15 +183,18 @@ async function resolveSessionFinePolicy(
   practicumId: string,
   sessionId: string
 ): Promise<SessionFinePolicy> {
+  // Langkah 1: Baca dokumen sesi & praktikum secara paralel untuk menghemat latensi jaringan.
   const [sessionSnap, practicumSnap] = await Promise.all([
     getDoc(doc(db, 'practicums', practicumId, 'sessions', sessionId)),
     getDoc(doc(db, 'practicums', practicumId)),
   ]);
 
+  // Hentikan bila sesi tidak ada karena jadwal mulai dan kebijakan denda bergantung pada dokumen sesi.
   if (!sessionSnap.exists()) {
     throw new Error('Sesi praktikum tidak ditemukan.');
   }
 
+  // Langkah 2: Ekstrak jadwal sesi (tanggal, jam mulai, ruangan, serta openedAt sebagai fallback jam mulai).
   const sessionData = sessionSnap.data();
   const practicumData = practicumSnap.exists() ? practicumSnap.data() : null;
 
@@ -202,6 +209,7 @@ async function resolveSessionFinePolicy(
       ? sessionData.openedAt
       : undefined;
 
+  // Langkah 3: Tentukan laboratorium terkait (prioritas labId di sesi/praktikum, lalu fallback cocokkan nama ruangan).
   let labId = firstNonEmptyString(
     sessionData.labId,
     sessionData.lab_id,
@@ -214,6 +222,7 @@ async function resolveSessionFinePolicy(
 
   if (labId) {
     try {
+      // Ambil nama lab resmi dan baca kebijakan lama (legacy) di koleksi laboratorium sebagai fallback kompatibilitas.
       const labSnap = await getDoc(doc(db, 'laboratorium', labId));
       if (labSnap.exists()) {
         const labData = labSnap.data();
@@ -230,6 +239,7 @@ async function resolveSessionFinePolicy(
     }
   } else if (room) {
     try {
+      // Fallback sesi lama tanpa labId: muat daftar laboratorium lalu cocokkan berdasarkan nama ruangan sesi.
       const labsSnap = await getDocs(collection(db, 'laboratorium'));
       const labs: Laboratory[] = [];
       labsSnap.forEach((docSnap) => {
@@ -261,6 +271,7 @@ async function resolveSessionFinePolicy(
     }
   }
 
+  // Langkah 4: Prioritaskan kebijakan grace period & denda dari praktikum, lalu legacy lab, lalu default (15 mnt / Rp 0).
   const practicumGrace = parseNonNegativeInt(
     practicumData?.gracePeriodMinutes ?? practicumData?.grace_period_minutes
   );
@@ -286,6 +297,7 @@ function mapAttendanceDoc(
   sessionId: string,
   practicumId: string
 ): AttendanceDoc {
+  // Baca kedua variasi nama field (snake_case skema Firestore & camelCase legacy) agar data lama tetap terbaca utuh.
   const distanceRaw = data.distance_meter ?? data.distanceMeter;
   const latRaw = data.device_lat ?? data.deviceLat;
   const lngRaw = data.device_lng ?? data.deviceLng;
@@ -295,6 +307,7 @@ function mapAttendanceDoc(
   const recordedByRaw = data.recorded_by ?? data.recordedBy;
   const punctualityRaw = data.punctualityStatus ?? data.punctuality_status;
   const lateMinutesRaw = data.lateMinutes ?? data.late_minutes;
+  // Validasi enum status ketepatan waktu & metode verifikasi agar nilai tak dikenal tidak merusak tampilan UI.
   const punctualityStatus: PunctualityStatus | undefined =
     punctualityRaw === 'on_time' || punctualityRaw === 'late'
       ? punctualityRaw
@@ -394,6 +407,7 @@ export async function recordAttendance(params: {
       recordedAt: serverTimestamp(),
     };
 
+    // Lampirkan bukti verifikasi sesuai metode: token QR (divalidasi di Firestore Rules) atau jejak audit geofence GPS.
     if (qrVerification) {
       payload.verification_method = 'qr';
       payload.qr_token = qrVerification.token;
@@ -408,6 +422,7 @@ export async function recordAttendance(params: {
     const batch = writeBatch(db);
     batch.set(attendanceDocRef, payload);
 
+    // Terbitkan denda hanya saat status 'late' dan nominal > 0; ID deterministik <sessionId>_<uid> cegah denda ganda.
     const shouldCreateFine =
       lateness.punctualityStatus === 'late' && policy.lateFineAmount > 0;
     const fineId = shouldCreateFine
@@ -436,8 +451,10 @@ export async function recordAttendance(params: {
       });
     }
 
+    // Komit batch atomik agar dokumen presensi dan tagihan denda sukses bersamaan atau gagal bersamaan.
     await batch.commit();
 
+    // Kirim notifikasi push denda secara fire-and-forget agar kegagalan push tidak membatalkan presensi yang sudah tersimpan.
     if (shouldCreateFine && fineId) {
       void notifyFineCreated({
         fineId,
@@ -458,6 +475,7 @@ export async function recordAttendance(params: {
       fineAmount: shouldCreateFine ? policy.lateFineAmount : undefined,
     };
   } catch (error: any) {
+    // Jika mode QR ditolak permission-denied, tampilkan pesan khusus karena validasi token/kedaluwarsa dikerjakan Firestore Rules.
     const code = typeof error?.code === 'string' ? error.code : '';
     const msg = typeof error?.message === 'string' ? error.message : '';
     if (
@@ -497,6 +515,7 @@ export async function recordManualAttendanceByAsprak(params: {
   } = params;
 
   try {
+    // Langkah 1 (Mutual Exclusion): Tolak presensi manual jika praktikan sudah punya izin approved atau pending.
     const leaveDocRef = doc(
       db,
       'practicums',
@@ -519,6 +538,7 @@ export async function recordManualAttendanceByAsprak(params: {
       );
     }
 
+    // Langkah 2 (Anti-Duplikasi): Cek dokumen attendance/{uid} agar asisten tidak mencatat kehadiran praktikan dua kali.
     const attendanceDocRef = doc(
       db,
       'practicums',
@@ -533,6 +553,7 @@ export async function recordManualAttendanceByAsprak(params: {
       throw new Error('Kehadiran praktikan ini sudah tercatat sebelumnya.');
     }
 
+    // Langkah 3: Ambil kebijakan keterlambatan sesi & hitung ketepatan waktu terhadap jam pencatatan saat ini.
     const policy = await resolveSessionFinePolicy(practicumId, sessionId);
     const now = new Date();
     const lateness = calculateLateness({
@@ -543,6 +564,7 @@ export async function recordManualAttendanceByAsprak(params: {
       openedAt: policy.openedAt,
     });
 
+    // Langkah 4 (Write Batch Atomik): Simpan presensi bermetode 'manual' beserta UID asisten pencatat (recorded_by).
     const cleanName = praktikanName.trim() || 'Praktikan';
     const cleanNim = praktikanNim.trim();
     const batch = writeBatch(db);
@@ -558,6 +580,7 @@ export async function recordManualAttendanceByAsprak(params: {
       recorded_by: assistantId,
     });
 
+    // Ikut terbitkan 1 tagihan denda deterministik dalam batch yang sama jika terlambat & nominal denda > 0.
     const shouldCreateFine =
       lateness.punctualityStatus === 'late' && policy.lateFineAmount > 0;
     const fineId = shouldCreateFine
@@ -586,8 +609,10 @@ export async function recordManualAttendanceByAsprak(params: {
       });
     }
 
+    // Eksekusi tulis kehadiran manual dan denda sekaligus secara atomik.
     await batch.commit();
 
+    // Kirim push notification denda secara non-blocking agar kegagalan notifikasi tidak membatalkan pencatatan.
     if (shouldCreateFine && fineId) {
       void notifyFineCreated({
         fineId,
@@ -607,6 +632,7 @@ export async function recordManualAttendanceByAsprak(params: {
       fineAmount: shouldCreateFine ? policy.lateFineAmount : undefined,
     };
   } catch (error: any) {
+    // Beri panduan jelas jika ditolak Security Rules (mis. sesi belum berstatus open atau bukan asisten pengampu).
     const code = typeof error?.code === 'string' ? error.code : '';
     const msg = typeof error?.message === 'string' ? error.message : '';
     if (code.includes('permission-denied') || msg.includes('permission-denied')) {
@@ -628,6 +654,7 @@ export function subscribeSessionAttendance(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Dengarkan seluruh subkoleksi attendance sesi agar daftar rekap kehadiran di layar asisten terbarui real-time.
     const attendanceColRef = collection(db, 'practicums', practicumId, 'sessions', sessionId, 'attendance');
     return onSnapshot(
       attendanceColRef,
@@ -645,6 +672,7 @@ export function subscribeSessionAttendance(
       }
     );
   } catch (err: any) {
+    // Kembalikan cleanup no-op bila gagal memasang listener agar unmount React tetap aman.
     if (onError) onError(new Error(getHumanReadableErrorMessage(err)));
     return () => {};
   }
@@ -663,6 +691,7 @@ export function subscribeOwnAttendance(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Dengarkan tepat satu dokumen attendance/{praktikanId} agar mematuhi Security Rules kepemilikan data praktikan.
     const docRef = doc(
       db,
       'practicums',
@@ -676,6 +705,7 @@ export function subscribeOwnAttendance(
     return onSnapshot(
       docRef,
       (docSnap) => {
+        // Kirim null bila belum ada catatan hadir sehingga UI tetap menampilkan opsi presensi.
         if (!docSnap.exists()) {
           onData(null);
           return;
@@ -702,10 +732,12 @@ export function subscribeUserAttendanceHistory(
   onError?: (error: Error) => void
 ): Unsubscribe {
   try {
+    // Query lintas seluruh subkoleksi 'attendance' berfilter praktikanId untuk menyusun riwayat hadir semua praktikum.
     const q = query(collectionGroup(db, 'attendance'), where('praktikanId', '==', praktikanId));
     return onSnapshot(
       q,
       (snapshot) => {
+        // Petakan tiap dokumen dengan mengekstrak practicumId (segmen 1) & sessionId (segmen 3) dari path dokumen.
         const records: AttendanceDoc[] = [];
         snapshot.forEach((docSnap) => {
           const data = docSnap.data();

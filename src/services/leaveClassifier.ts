@@ -31,6 +31,7 @@ export const LEAVE_MODEL_NAME = 'model-edom+izin-analyzer';
 let classifier: EdomClassifyFn | null = null;
 
 function getClassifier(): EdomClassifyFn {
+  // Lazy singleton: buat instance LinearSVC model-edom sekali saja saat pertama dipakai agar startup tetap ringan.
   if (!classifier) {
     classifier = createSentimentClassifier(modelEdom);
   }
@@ -39,9 +40,11 @@ function getClassifier(): EdomClassifyFn {
 
 // exp() selalu > 0 untuk skor berhingga, sehingga total selalu > 0.
 function toConfidence(scores: number[]): number {
+  // Terapkan softmax stabil (geser dengan nilai max untuk cegah overflow) guna mengubah skor mentah LinearSVC menjadi probabilitas.
   const max = Math.max(...scores);
   const exps = scores.map((score) => Math.exp(score - max));
   const total = exps.reduce((sum, exp) => sum + exp, 0);
+  // Ambil probabilitas kelas dengan skor tertinggi sebagai nilai confidence.
   const bestIndex = scores.indexOf(max);
   return exps[bestIndex] / total;
 }
@@ -63,6 +66,7 @@ export async function classifyLeaveReason(reason: string): Promise<LeaveClassifi
   const now = Date.now();
   const text = typeof reason === 'string' ? reason.trim() : '';
 
+  // Guard input kosong: kembalikan status 'failed' secara aman tanpa melempar error (graceful fallback).
   if (!text) {
     return {
       category: 'Alasan kosong, tidak dapat diklasifikasikan',
@@ -73,11 +77,13 @@ export async function classifyLeaveReason(reason: string): Promise<LeaveClassifi
   }
 
   try {
+    // Lapis 1 (utama): tentukan kategori kualitas alasan & confidence melalui analyzer rule-based izinAnalyzer.
     const analysis = analyzeIzinReason(text);
 
     // Sinyal sentimen sekunder dari model-edom. Gagal di sini tidak
     // memengaruhi kategori izin.
     let sentiment: LeaveClassification['sentiment'];
+    // Lapis 2 (sekunder): jalankan LinearSVC model-edom on-device dalam try/catch terpisah agar kegagalannya tidak merusak hasil Lapis 1.
     try {
       const result = getClassifier()(text);
       if (result.label && result.scores) {
@@ -90,6 +96,7 @@ export async function classifyLeaveReason(reason: string): Promise<LeaveClassifi
       sentiment = undefined;
     }
 
+    // Gabungkan hasil kedua lapis; hanya sisipkan key sentiment bila tersedia agar dokumen aman disimpan ke Firestore.
     return {
       category: analysis.category,
       confidence: analysis.confidence,
@@ -100,6 +107,7 @@ export async function classifyLeaveReason(reason: string): Promise<LeaveClassifi
       state: 'success',
     };
   } catch {
+    // Graceful fallback total: kegagalan pipeline AI tidak melempar exception agar alur tinjauan izin tidak terblokir.
     return {
       category: 'Gagal menjalankan analisis AI',
       model: LEAVE_MODEL_NAME,

@@ -37,6 +37,7 @@ export interface RegisterInput {
   inviteCode?: string;
 }
 
+// Ekstrak kode error Firebase secara aman dari tipe unknown (mis. 'auth/wrong-password', 'permission-denied').
 function errorCode(error: unknown) {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     return String((error as { code: unknown }).code);
@@ -44,6 +45,7 @@ function errorCode(error: unknown) {
   return '';
 }
 
+// Terjemahkan kode error Firebase Auth saat pendaftaran menjadi pesan Bahasa Indonesia untuk UI.
 function mapAuthError(error: unknown) {
   switch (errorCode(error)) {
     case 'auth/email-already-in-use':
@@ -61,7 +63,9 @@ function mapAuthError(error: unknown) {
   }
 }
 
+// Terjemahkan kegagalan penulisan profil users/{uid}; permission-denied menandakan kode undangan ditolak Rules.
 function mapProfileError(error: unknown, role: UserProfile['role']) {
+  // Firestore Rules mengembalikan 'permission-denied' jika inviteCode tidak cocok dengan config/registration.
   if (errorCode(error) === 'permission-denied') {
     if (role === 'asisten') {
       return 'Kode undangan asisten salah atau tidak valid.';
@@ -74,6 +78,7 @@ function mapProfileError(error: unknown, role: UserProfile['role']) {
   return 'Profil gagal disimpan sehingga pendaftaran dibatalkan. Coba lagi.';
 }
 
+// Terjemahkan error login; gabungkan user-not-found & wrong-password agar tidak membocorkan status email (anti-enumeration).
 function mapLoginError(error: unknown) {
   switch (errorCode(error)) {
     case 'auth/invalid-credential':
@@ -94,6 +99,7 @@ function mapLoginError(error: unknown) {
   }
 }
 
+// Login ke Firebase Auth dengan email ternormalisasi; error mentah dikonversi ke pesan ramah pengguna.
 export async function loginUser(email: string, password: string) {
   try {
     const credential = await signInWithEmailAndPassword(
@@ -107,6 +113,7 @@ export async function loginUser(email: string, password: string) {
   }
 }
 
+// Akhiri sesi Firebase Auth dan bersihkan sesi tersimpan di perangkat.
 export async function logoutUser() {
   await signOut(auth);
 }
@@ -117,10 +124,12 @@ export async function logoutUser() {
  * akun Auth yang baru dibuat dihapus agar tidak ada akun tanpa peran.
  */
 export async function registerUser(input: RegisterInput): Promise<UserProfile> {
+  // Normalisasi input teks (hapus spasi tepi & huruf kecil email) sebelum dikirim ke Auth dan Firestore.
   const email = input.email.trim().toLowerCase();
   const name = input.name.trim();
   const identifier = input.identifier.trim();
 
+  // [ALUR 1] Buat akun di Firebase Auth terlebih dulu untuk mendapatkan uid unik pemilik dokumen profil.
   let credential: UserCredential;
   try {
     credential = await createUserWithEmailAndPassword(auth, email, input.password);
@@ -128,6 +137,7 @@ export async function registerUser(input: RegisterInput): Promise<UserProfile> {
     throw new Error(mapAuthError(error));
   }
 
+  // Susun objek profil dasar untuk ditulis ke users/{uid} sekaligus dikembalikan ke pemanggil.
   const profile: UserProfile = {
     uid: credential.user.uid,
     name,
@@ -143,6 +153,7 @@ export async function registerUser(input: RegisterInput): Promise<UserProfile> {
       identifier: profile.identifier,
       email: profile.email,
       role: profile.role,
+      // Wajib serverTimestamp() agar lolos validasi createdAt == request.time di Firestore Rules.
       createdAt: serverTimestamp(),
       // Firestore Rules memvalidasi nilai ini terhadap config/registration.
       ...(profile.role === 'asisten' || profile.role === 'aslab'
@@ -151,6 +162,7 @@ export async function registerUser(input: RegisterInput): Promise<UserProfile> {
     });
   } catch (error) {
     // [KEAMANAN ROLLBACK] Jika Firestore menolak (kode salah), hapus akun Firebase Auth agar tidak orphan.
+    // .catch(() => undefined) menjaga agar pesan error asli dari mapProfileError tetap terlempar ke UI.
     await deleteUser(credential.user).catch(() => undefined);
     throw new Error(mapProfileError(error, profile.role));
   }

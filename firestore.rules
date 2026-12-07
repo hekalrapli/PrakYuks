@@ -22,15 +22,18 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ---------- Helpers ----------
+    // Cek apakah request membawa token autentikasi Firebase Auth yang valid.
     function signedIn() {
       return request.auth != null;
     }
+    // Ambil dokumen profil users/{uid} untuk membaca peran pengguna langsung di sisi server.
     function userDoc(uid) {
       return get(/databases/$(database)/documents/users/$(uid));
     }
     function role() {
       return userDoc(request.auth.uid).data.role;
     }
+    // Guard peran: wajib login dan dokumen users/{uid} harus ada agar akun yatim tidak bisa mengakses data.
     function isAsisten() {
       return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && role() == 'asisten';
     }
@@ -40,9 +43,11 @@ service cloud.firestore {
     function isAslab() {
       return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && role() == 'aslab';
     }
+    // Ambil dokumen kelas praktikum untuk memverifikasi daftar pengampu dan daftar peserta (studentIds).
     function practicum(pid) {
       return get(/databases/$(database)/documents/practicums/$(pid));
     }
+    // Cek apakah asisten yang login mengampu praktikum pid (mendukung asisten utama maupun multi-asprak assistantIds).
     function isPengampu(pid) {
       return isAsisten() && (
         practicum(pid).data.assistantId == request.auth.uid
@@ -51,15 +56,18 @@ service cloud.firestore {
             && request.auth.uid in practicum(pid).data.assistantIds)
       );
     }
+    // Cek apakah praktikan yang login terdaftar resmi di daftar studentIds kelas praktikum pid.
     function isPeserta(pid) {
       return isPraktikan() && request.auth.uid in practicum(pid).data.studentIds;
     }
+    // Ambil dokumen sesi praktikum untuk mengecek status ('upcoming' / 'open' / 'closed').
     function session(pid, sid) {
       return get(/databases/$(database)/documents/practicums/$(pid)/sessions/$(sid));
     }
     function leaveRequestPath(pid, sid, uid) {
       return /databases/$(database)/documents/practicums/$(pid)/sessions/$(sid)/leaveRequests/$(uid);
     }
+    // Cegah konflik presensi vs izin: true jika praktikan punya izin 'pending' atau 'approved' di sesi ini.
     function hasBlockingLeave(pid, sid, uid) {
       return exists(leaveRequestPath(pid, sid, uid))
         && get(leaveRequestPath(pid, sid, uid)).data.status in ['pending', 'approved'];
@@ -67,6 +75,8 @@ service cloud.firestore {
     function qrTokenPath(pid, sid) {
       return /databases/$(database)/documents/practicums/$(pid)/sessions/$(sid)/qr_token/current;
     }
+    // Validasi token QR dengan waktu server (request.time) anti-titip absen:
+    // token aktif berlaku maks 75 detik; previous_token diberi masa tenggang 30 detik saat QR baru saja berotasi.
     function isValidQrData(qrData, submittedToken) {
       return qrData.updated_at is timestamp
         && (
@@ -79,17 +89,21 @@ service cloud.firestore {
             && request.time <= qrData.updated_at + duration.value(30, 's'))
         );
     }
+    // Pastikan format panjang token QR valid, dokumen qr_token/current tersedia, lalu cocokkan via isValidQrData.
     function isValidQrToken(pid, sid, submittedToken) {
       return str(submittedToken, 16, 64)
         && exists(qrTokenPath(pid, sid))
         && isValidQrData(get(qrTokenPath(pid, sid)).data, submittedToken);
     }
+    // Pastikan operasi update hanya menyentuh daftar field whitelist agar field sensitif tidak bisa diubah.
     function onlyChanges(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
+    // Validasi tipe string dan rentang panjang untuk mencegah input kosong atau payload berlebihan.
     function str(v, min, max) {
       return v is string && v.size() >= min && v.size() <= max;
     }
+    // Validasi format Expo Push Token serta batasi maks 5 perangkat per akun pada array fcm_tokens.
     function isValidExpoPushToken(t) {
       return str(t, 20, 120) && t.matches('^ExponentPushToken\\[.+\\]$');
     }
@@ -104,6 +118,7 @@ service cloud.firestore {
     }
 
     // ---------- Config (tidak bisa dibaca klien; hanya dipakai get() oleh rules) ----------
+    // Menutup total akses klien ke config/registration agar kode undangan Asprak/Aslab tetap rahasia di server.
     match /config/{doc} {
       allow read, write: if false;
     }
@@ -119,6 +134,7 @@ service cloud.firestore {
         || (isPraktikan() && resource.data.role == 'asisten')
         || (isAslab() && resource.data.role in ['praktikan', 'asisten', 'aslab'])
       );
+      // Praktikan dilarang list koleksi users (anti-enumerasi akun); query Aslab dibatasi maksimal 50 dokumen.
       allow list: if signedIn() && (
         isAsisten()
         || (isAslab()
@@ -126,6 +142,8 @@ service cloud.firestore {
             && request.query.limit <= 50)
       );
 
+      // Registrasi mandiri: UID wajib cocok dengan akun Auth, timestamp wajib waktu server,
+      // dan pendaftaran Asprak/Aslab divalidasi langsung terhadap config/registration di server.
       allow create: if signedIn()
         && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name','identifier','email','role','createdAt','inviteCode'])
@@ -146,18 +164,23 @@ service cloud.firestore {
         );
 
       // Hanya pemilik yang boleh mengubah nama atau fcm_tokens miliknya; peran & identitas terkunci.
+      // Mencegah eskalasi hak akses (user tidak bisa memodifikasi field role miliknya sendiri).
       allow update: if signedIn() && request.auth.uid == uid
         && onlyChanges(['name', 'fcm_tokens'])
         && str(request.resource.data.name, 1, 60)
         && (!('fcm_tokens' in request.resource.data)
             || isValidFcmTokens(request.resource.data.fcm_tokens));
 
+      // Profil tidak boleh dihapus dari klien agar jejak presensi dan transaksi tetap konsisten.
       allow delete: if false;
 
       // ---------- Kotak Masuk Notifikasi Pengguna ----------
       match /notifications/{notifId} {
+        // Hanya pemilik akun yang dapat membaca isi kotak masuk notifikasinya.
         allow read: if signedIn() && request.auth.uid == uid;
 
+        // Pengiriman notifikasi wajib mengikuti skema ketat (read=false, waktu server);
+        // praktikan hanya diizinkan mengirim notifikasi ke akun asisten (mis. pengajuan izin).
         allow create: if signedIn()
           && request.resource.data.keys().hasAll(['type','title','body','data','read','createdAt'])
           && request.resource.data.keys().hasOnly(['type','title','body','data','read','createdAt'])
@@ -174,6 +197,7 @@ service cloud.firestore {
             || (isPraktikan() && userDoc(uid).data.role == 'asisten')
           );
 
+        // Pemilik hanya boleh menandai notifikasi sebagai terbaca (read: true), bukan mengubah isi pesannya.
         allow update: if signedIn()
           && request.auth.uid == uid
           && onlyChanges(['read'])
@@ -188,6 +212,7 @@ service cloud.firestore {
       // Asisten, praktikan, dan aslab yang terdaftar dapat membaca titik lokasi & radius lab tempat.
       allow read: if isAsisten() || isPraktikan() || isAslab();
 
+      // Validasi skema & batas geografis (lat -90..90, lng -180..180, radius 1..1000 m) agar geofence akurat.
       function validLaboratoryData(data) {
         return data.keys().hasAll([
             'nama','gedung','latitude','longitude',
@@ -213,6 +238,7 @@ service cloud.firestore {
       }
 
       // Hanya aslab yang dapat membuat, mengubah, atau menghapus lab tempat & radius geofence.
+      // Saat create, managedByAslabId wajib sesuai UID aslab pembuatnya.
       allow create: if isAslab()
         && validLaboratoryData(request.resource.data)
         && request.resource.data.managedByAslabId == request.auth.uid;
@@ -238,8 +264,10 @@ service cloud.firestore {
 
       // ---------- Sessions ----------
       match /sessions/{sid} {
+        // Hanya Aslab, asisten pengampu kelas, dan praktikan peserta kelas yang dapat membaca sesi.
         allow read: if isAslab() || isPengampu(pid) || isPeserta(pid);
 
+        // Hanya Asprak pengampu yang boleh membuat sesi baru; status awal wajib 'upcoming' & endTime > startTime.
         allow create: if isPengampu(pid)
           && request.resource.data.status == 'upcoming'
           && str(request.resource.data.room, 1, 60)
@@ -251,6 +279,7 @@ service cloud.firestore {
           && (!('practicumName' in request.resource.data) || str(request.resource.data.practicumName, 1, 140));
 
         // Edit jadwal (status tidak berubah) ATAU transisi status upcoming->open / open->closed.
+        // Menjamin state machine sesi satu arah (sesi 'closed' tidak dapat dibuka kembali atau diedit).
         allow update: if isPengampu(pid) && (
           (request.resource.data.status == resource.data.status
              && resource.data.status != 'closed'
@@ -266,13 +295,16 @@ service cloud.firestore {
              && onlyChanges(['status','closedAt']))
         );
 
+        // Penghapusan sesi dibatasi hanya untuk Asprak pengampu kelas ini.
         allow delete: if isPengampu(pid);
 
         // ---------- Token QR aktif (hanya asisten pengampu) ----------
         // Disimpan terpisah dari sessions/{sid} agar peserta tidak dapat membaca token lewat query sesi.
         match /qr_token/{docId} {
+          // Hanya Asprak pengampu yang boleh membaca dokumen tunggal 'current' untuk ditampilkan sebagai QR.
           allow read: if isPengampu(pid) && docId == 'current';
 
+          // Pembuatan token awal hanya diizinkan saat sesi 'open' dengan previous_token masih null.
           allow create: if isPengampu(pid)
             && docId == 'current'
             && session(pid, sid).data.status == 'open'
@@ -282,6 +314,7 @@ service cloud.firestore {
             && request.resource.data.updated_at == request.time
             && request.resource.data.previous_token == null;
 
+          // Rotasi QR wajib menghasilkan token baru yang berbeda dan memindahkan token lama ke previous_token (grace 30 dtk).
           allow update: if isPengampu(pid)
             && docId == 'current'
             && session(pid, sid).data.status == 'open'
@@ -297,11 +330,14 @@ service cloud.firestore {
 
         // ---------- Attendance (ID dokumen = UID praktikan) ----------
         match /attendance/{uid} {
+          // Aslab & Asprak pengampu melihat seluruh daftar hadir sesi; praktikan hanya melihat presensinya sendiri.
           allow read: if isAslab()
             || isPengampu(pid)
             || (isPraktikan() && request.auth.uid == uid);
 
+          // ID dokumen = UID praktikan mencegah presensi ganda; mendukung 2 jalur (mandiri praktikan / manual Asprak).
           allow create: if (
+            // Jalur 1: Presensi mandiri oleh praktikan peserta saat sesi 'open' dan tanpa izin aktif (!hasBlockingLeave).
             isPeserta(pid)
             && request.auth.uid == uid
             && session(pid, sid).data.status == 'open'
@@ -345,6 +381,7 @@ service cloud.firestore {
                 && isValidQrToken(pid, sid, request.resource.data.qr_token))
             )
           ) || (
+            // Jalur 2: Presensi manual oleh Asprak pengampu (wajib catat recorded_by sebagai jejak audit).
             // Presensi manual oleh Asprak pengampu (mis. HP praktikan habis baterai / kendala perangkat).
             isPengampu(pid)
             && uid in practicum(pid).data.studentIds
@@ -364,15 +401,19 @@ service cloud.firestore {
             && request.resource.data.recorded_by == request.auth.uid
           );
 
+          // Catatan kehadiran bersifat immutable (tidak dapat diubah/dihapus dari klien) demi integritas presensi.
           allow update, delete: if false;
         }
 
         // ---------- Leave requests (ID dokumen = UID praktikan) ----------
         match /leaveRequests/{uid} {
+          // Hanya Aslab, Asprak pengampu kelas, dan praktikan pemilik izin yang dapat membacanya.
           allow read: if isAslab()
             || isPengampu(pid)
             || (isPraktikan() && request.auth.uid == uid);
 
+          // Praktikan hanya boleh mengajukan izin saat sesi upcoming/open dan belum presensi hadir (!exists attendance);
+          // status awal wajib 'pending' dan panjang alasan 10..500 karakter.
           allow create: if isPeserta(pid)
             && request.auth.uid == uid
             && session(pid, sid).data.status in ['upcoming', 'open']
@@ -384,6 +425,7 @@ service cloud.firestore {
             && request.resource.data.createdAt == request.time;
 
           // Praktikan: ubah alasan selama pending. Asisten pengampu: hanya keputusan.
+          // Penolakan (rejected) wajib menyertakan reviewNote minimal 1 karakter sebagai alasan penolakan.
           allow update: if
             (
               isPeserta(pid) && request.auth.uid == uid
@@ -412,8 +454,10 @@ service cloud.firestore {
         // maupun memalsukan hasil klasifikasi. Sejak FR-18 direvisi, hanya
         // asisten pengampu yang boleh menulis dokumen ini.
         match /leaveClassifications/{uid} {
+          // Isolasi privasi AI: praktikan dan pihak luar tidak bisa membaca hasil klasifikasi izin.
           allow read: if isPengampu(pid);
 
+          // Hanya Asprak pengampu yang boleh menyimpan/memperbarui peta hasil AI dengan timestamp server.
           allow create: if isPengampu(pid)
             && request.resource.data.keys().hasOnly(['ai','updatedAt'])
             && request.resource.data.ai is map
@@ -424,6 +468,7 @@ service cloud.firestore {
             && request.resource.data.ai is map
             && request.resource.data.updatedAt == request.time;
 
+          // Hasil klasifikasi AI tidak boleh dihapus agar histori peninjauan izin tetap terdokumentasi.
           allow delete: if false;
         }
       }
@@ -433,6 +478,7 @@ service cloud.firestore {
     // ID dokumen deterministik: "<sessionId>_<praktikanId>".
     // Client dilarang update/delete — status pembayaran hanya diperbarui oleh Backend Admin SDK.
     match /fines/{fineId} {
+      // Aslab & Asprak dapat melihat semua denda; praktikan hanya melihat miliknya (resource == null diizinkan untuk cek eksistensi).
       allow get: if isAslab()
         || isAsisten()
         || (isPraktikan() && (resource == null || resource.data.praktikanId == request.auth.uid));
@@ -441,6 +487,8 @@ service cloud.firestore {
         || isAsisten()
         || (isPraktikan() && resource.data.praktikanId == request.auth.uid);
 
+      // Tagihan denda hanya boleh dibuat saat presensi terlambat (mandiri oleh praktikan / manual oleh Asprak pengampu);
+      // status awal wajib 'unpaid' dan nominal denda tidak boleh negatif.
       allow create: if (
           (isPraktikan() && request.auth.uid == request.resource.data.praktikanId)
           || (
@@ -455,15 +503,18 @@ service cloud.firestore {
         && request.resource.data.amount is number
         && request.resource.data.amount >= 0;
 
+      // Pelunasan denda tidak boleh dipalsukan dari aplikasi; hanya Backend Vercel via Admin SDK yang mengubah status jadi 'paid'.
       allow update, delete: if false;
     }
 
     // ---------- Payment Transactions (Midtrans Sandbox — FR-S4-P3-01 & FR-S4-P3-04) ----------
     // Hanya dibuat & diperbarui oleh Backend Admin SDK melalui verifikasi Midtrans.
     match /paymentTransactions/{orderId} {
+      // Aslab dapat memantau seluruh transaksi; praktikan hanya boleh membaca riwayat pembayaran miliknya.
       allow read: if isAslab()
         || (isPraktikan() && resource.data.praktikanId == request.auth.uid);
 
+      // Klien diblokir total dari penulisan; catatan transaksi & status Midtrans dikelola eksklusif oleh Backend Admin SDK.
       allow write: if false;
     }
 
@@ -471,15 +522,18 @@ service cloud.firestore {
     // Collection-group query wajib dibatasi where('praktikanId','==',uid);
     // aturan memakai field tersebut agar query dapat dibuktikan aman.
     match /{path=**}/attendance/{uid} {
+      // Mengizinkan praktikan membaca riwayat kehadirannya lintas seluruh praktikum berdasarkan filter praktikanId.
       allow read: if isPraktikan() && resource.data.praktikanId == request.auth.uid;
     }
     match /{path=**}/leaveRequests/{uid} {
+      // Mengizinkan praktikan membaca seluruh pengajuan izin pribadinya lintas sesi.
       allow read: if isPraktikan() && resource.data.praktikanId == request.auth.uid;
     }
 
     // ---------- Collection group: cek konflik jadwal sesi lintas praktikum ----------
     // Hanya mengizinkan list dokumen sesi (tanpa membuka practicums/studentIds maupun subkoleksi sesi).
     match /{path=**}/sessions/{sid} {
+      // Dipakai fitur deteksi bentrok jadwal ruangan oleh Asprak/Aslab dengan batas maksimal 100 sesi per query.
       allow list: if (isAsisten() || isAslab())
         && request.query.limit <= 100;
     }

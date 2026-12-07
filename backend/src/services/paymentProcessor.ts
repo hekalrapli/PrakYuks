@@ -63,11 +63,13 @@ export async function createPaymentTransactionForFine(params: {
   callerEmail?: string;
   fineId: string;
 }): Promise<CreateTransactionResult> {
+  // Langkah 1: Validasi fineId dan cegah karakter '/' agar tidak terjadi path traversal dokumen Firestore.
   const fineId = params.fineId.trim();
   if (!fineId || fineId.includes('/')) {
     throw new HttpError(400, 'ID tagihan denda tidak valid.');
   }
 
+  // Langkah 2: Ambil dokumen tagihan asli dari koleksi 'fines' untuk memastikan tagihan ada.
   const db = getAdminDb();
   const fineRef = db.collection('fines').doc(fineId);
   const fineSnap = await fineRef.get();
@@ -95,6 +97,7 @@ export async function createPaymentTransactionForFine(params: {
     throw new HttpError(400, 'Nominal tagihan denda tidak valid untuk dibayar.');
   }
 
+  // Langkah 3: Ekstrak metadata praktikan, praktikum, dan orderId sebelumnya untuk disimpan pada transaksi baru.
   const praktikanName = String(fineData.praktikanName ?? 'Praktikan');
   const praktikanNim = String(fineData.praktikanNim ?? '');
   const practicumId = String(fineData.practicumId ?? '');
@@ -119,6 +122,7 @@ export async function createPaymentTransactionForFine(params: {
     }
   }
 
+  // Langkah 4: Generate orderId unik (<= 50 karakter) dan buat transaksi Snap di Midtrans.
   const orderId = generateMidtransOrderId();
   const snap = await createSnapTransaction({
     orderId,
@@ -130,6 +134,7 @@ export async function createPaymentTransactionForFine(params: {
     fineId,
   });
 
+  // Langkah 5: Catat dokumen paymentTransactions baru & ubah status denda ke 'pending' dalam satu batch atomik.
   const txRef = db.collection('paymentTransactions').doc(orderId);
   const batch = db.batch();
 
@@ -163,6 +168,7 @@ export async function createPaymentTransactionForFine(params: {
 
   await batch.commit();
 
+  // Langkah 6: Kembalikan orderId, nominal, dan Snap token/URL agar aplikasi mobile dapat membuka halaman bayar.
   return {
     orderId,
     fineId,
@@ -194,11 +200,13 @@ export async function applyVerifiedMidtransUpdate(params: {
   fineStatus: string;
   paymentType: string | null;
 }> {
+  // Validasi order_id wajib ada sebelum memetakan status dan membuka Firestore transaction.
   const orderId = params.orderId.trim();
   if (!orderId) {
     throw new HttpError(400, 'order_id wajib diisi.');
   }
 
+  // Petakan status mentah dari Midtrans menjadi 3 status standar aplikasi (pending | success | failed).
   const db = getAdminDb();
   const txRef = db.collection('paymentTransactions').doc(orderId);
   const nextStatus = mapMidtransStatus(params.transactionStatus, params.fraudStatus);
@@ -206,6 +214,7 @@ export async function applyVerifiedMidtransUpdate(params: {
     .trim()
     .toLowerCase();
 
+  // Penampung target push notification; hanya diisi jika transaksi baru saja berpindah ke status final.
   let notificationTarget: {
     praktikanId: string;
     praktikanName: string;
@@ -220,6 +229,7 @@ export async function applyVerifiedMidtransUpdate(params: {
 
   // [ALUR ATOMIK] Jalankan Firestore Transaction agar update paymentTransactions + fines anti race-condition & idempoten.
   const outcome = await db.runTransaction(async (tx) => {
+    // Baca dokumen transaksi di dalam transaction agar aman dari webhook ganda atau race condition.
     const txSnap = await tx.get(txRef);
     if (!txSnap.exists) {
       throw new HttpError(404, `Transaksi ${orderId} tidak ditemukan.`);
@@ -245,6 +255,7 @@ export async function applyVerifiedMidtransUpdate(params: {
       }
     }
 
+    // Baca dokumen tagihan denda terkait dan pertahankan paymentType lama jika payload baru tidak mengirimnya.
     const fineRef = fineId ? db.collection('fines').doc(fineId) : null;
     const fineSnap = fineRef ? await tx.get(fineRef) : null;
     const fineData = fineSnap?.exists ? (fineSnap.data() ?? {}) : null;
@@ -268,6 +279,7 @@ export async function applyVerifiedMidtransUpdate(params: {
       };
     }
 
+    // Susun field pembaruan paymentTransactions (termasuk gatewayTransactionId & timestamp paidAt saat lunas).
     const statusChanged = currentTxStatus !== nextStatus;
     const txUpdate: Record<string, unknown> = {
       status: nextStatus,
@@ -288,6 +300,8 @@ export async function applyVerifiedMidtransUpdate(params: {
 
     tx.update(txRef, txUpdate);
 
+    // Sinkronkan dokumen 'fines' (anti-downgrade dari 'success', dan hanya ubah status non-success jika ini latestOrderId).
+    // ATURAN INTEGRITAS: Hanya memperbarui 'paymentTransactions' dan 'fines', TIDAK PERNAH menyentuh koleksi 'attendance'.
     let nextFineStatus = currentFineStatus;
     if (fineRef && fineData) {
       const isLatestOrder =
@@ -349,6 +363,7 @@ export async function applyVerifiedMidtransUpdate(params: {
     };
   });
 
+  // Kirim push notification di luar Firestore transaction agar tidak terkirim ganda jika transaction di-retry.
   if (notificationTarget) {
     await sendPaymentResultNotification(notificationTarget);
   }
@@ -363,17 +378,20 @@ export async function syncOrderStatusWithMidtrans(params: {
   callerUid: string;
   orderId: string;
 }): Promise<SyncStatusResult> {
+  // Langkah 1: Validasi format orderId dan cegah path traversal sebelum mengakses Firestore.
   const orderId = params.orderId.trim();
   if (!orderId || orderId.includes('/')) {
     throw new HttpError(400, 'Order ID tidak valid.');
   }
 
+  // Langkah 2: Ambil dokumen transaksi dari Firestore untuk memastikan orderId terdaftar.
   const db = getAdminDb();
   const txSnap = await db.collection('paymentTransactions').doc(orderId).get();
   if (!txSnap.exists) {
     throw new HttpError(404, 'Transaksi pembayaran tidak ditemukan.');
   }
 
+  // Langkah 3: Verifikasi hak akses — hanya praktikan pemilik transaksi atau pengguna berperan 'aslab' yang diizinkan.
   const txData = txSnap.data() ?? {};
   const ownerUid = String(txData.praktikanId ?? '');
   if (ownerUid !== params.callerUid) {
@@ -383,6 +401,7 @@ export async function syncOrderStatusWithMidtrans(params: {
     }
   }
 
+  // Langkah 4: Cek status terbaru server-to-server ke Midtrans Status API lalu terapkan secara atomik ke Firestore.
   const midtransStatus = await fetchMidtransTransactionStatus(orderId);
   const updated = await applyVerifiedMidtransUpdate({
     orderId,
@@ -393,6 +412,7 @@ export async function syncOrderStatusWithMidtrans(params: {
     grossAmount: midtransStatus.gross_amount,
   });
 
+  // Langkah 5: Kembalikan ringkasan status transaksi & tagihan terbaru ke aplikasi mobile.
   return {
     orderId,
     fineId: updated.fineId,

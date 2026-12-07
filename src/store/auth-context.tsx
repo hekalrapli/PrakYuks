@@ -53,21 +53,25 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  // State sesi global: akun Auth, profil Firestore, loading awal app, dan loading baca profil.
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [initializing, setInitializing] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
 
+  // Pantau perubahan status login Firebase Auth dan sinkronkan dokumen profil users/{uid} secara real-time.
   useEffect(() => {
     let unsubscribeProfile: (() => void) | undefined;
 
     const unsubscribeAuth = onAuthStateChanged(auth, (nextUser) => {
+      // Lepas listener profil akun lama dulu agar tidak bocor memori atau tertukar saat ganti akun.
       unsubscribeProfile?.();
       unsubscribeProfile = undefined;
 
       setUser(nextUser);
       setProfile(null);
 
+      // Guard: jika belum login / baru logout, hentikan fase loading agar router mengarahkan ke layar login.
       if (!nextUser) {
         setProfileLoading(false);
         setInitializing(false);
@@ -76,9 +80,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setProfileLoading(true);
 
+      // Buka listener real-time ke users/{uid} supaya perubahan role, nama, atau fcm_tokens langsung aktif.
       unsubscribeProfile = onSnapshot(
         doc(db, 'users', nextUser.uid),
         (snapshot) => {
+          // Guard: akun Auth ada tetapi dokumen profil Firestore belum tersedia (mis. registrasi belum tuntas).
           if (!snapshot.exists()) {
             setProfile(null);
             setProfileLoading(false);
@@ -86,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
 
+          // Validasi whitelist role agar nilai peran tidak dikenal tidak bisa lolos ke UI.
           const data = snapshot.data();
           const role =
             data.role === 'asisten' || data.role === 'praktikan' || data.role === 'aslab'
@@ -100,6 +107,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             return;
           }
 
+          // Normalisasi field profil dan saring fcm_tokens hanya string valid sebelum disimpan ke context.
           setProfile({
             uid: nextUser.uid,
             name: String(data.name ?? ''),
@@ -124,14 +132,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     });
 
+    // Cleanup wajib saat AuthProvider unmount agar listener Auth dan Firestore tidak terus berjalan.
     return () => {
       unsubscribeProfile?.();
       unsubscribeAuth();
     };
   }, []);
 
+  // Daftarkan Expo Push Token perangkat & pantau refresh token setelah profil pengguna siap.
   useEffect(() => {
     const activeUid = profile?.uid;
+    // Guard: jangan daftar push token sebelum pengguna login dan dokumen profil selesai dimuat.
     if (!activeUid) {
       return;
     }
@@ -148,12 +159,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string) => {
     await loginUser(email, password);
   }, []);
+  // Urutan logout wajib: hapus push token dari users/{uid} dulu saat sesi Auth masih aktif (agar lolos Rules), baru signOut.
   const logout = useCallback(async () => {
     const currentUid = auth.currentUser?.uid ?? user?.uid;
     await unregisterUserPushToken(currentUid);
     await logoutUser();
   }, [user?.uid]);
 
+  // Memoize nilai context agar komponen konsumen tidak re-render sia-sia saat referensi tidak berubah.
   const value = useMemo(
     () => ({ user, profile, initializing, profileLoading, register, login, logout }),
     [user, profile, initializing, profileLoading, register, login, logout]
@@ -164,6 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export function useAuth() {
   const context = useContext(AuthContext);
+  // Guard fail-fast agar kesalahan pemakaian useAuth() di luar AuthProvider langsung terdeteksi.
   if (!context) {
     throw new Error('useAuth harus dipakai di dalam AuthProvider');
   }

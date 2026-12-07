@@ -50,8 +50,10 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
   const [practicumAttempt, setPracticumAttempt] = useState(0);
   const [practicumState, setPracticumState] = useState<PracticumState | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  // Ikat state ke kunci role|userId agar data akun lama tidak sempat muncul saat berpindah akun/peran.
   const practicumKey = `${role}|${userId ?? ''}`;
 
+  // Langkah 1: Pasang listener onSnapshot daftar praktikum sesuai peran pengguna aktif.
   useEffect(() => {
     if (!userId) {
       return;
@@ -66,15 +68,18 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
       setRefreshing(false);
     };
 
+    // Aslab berhak melihat semua praktikum untuk pemetaan lab & monitoring lintas kelas.
     if (role === 'aslab') {
       return subscribeAllPracticums(handleData, handleError);
     }
 
+    // Asisten hanya mendengarkan praktikum yang diampu (termasuk fallback assistantId lama), sedangkan Praktikan hanya yang memuat uid di studentIds.
     return role === 'asisten'
       ? subscribeAsistenPracticums(userId, handleData, handleError)
       : subscribePraktikanPracticums(userId, handleData, handleError);
   }, [role, userId, practicumAttempt, practicumKey]);
 
+  // Validasi kecocokan key agar status loading otomatis aktif bila role/userId baru saja berubah.
   const loadedPracticums = practicumState?.key === practicumKey ? practicumState : null;
   const practicums = useMemo(
     () => loadedPracticums?.practicums ?? [],
@@ -83,6 +88,7 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
   const practicumsLoading = Boolean(userId) && !loadedPracticums;
   const practicumsError = loadedPracticums?.error ?? null;
 
+  // Buat kunci stabil berisi ID praktikum terurut agar perubahan metadata praktikum tidak membongkar-pasang listener sesi.
   const practicumIdsKey = useMemo(
     () =>
       practicums
@@ -95,6 +101,7 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
   const [sessionsAttempt, setSessionsAttempt] = useState(0);
   const [sessionState, setSessionState] = useState<SessionState | null>(null);
 
+  // Langkah 2: Buka listener subkoleksi sessions secara paralel untuk setiap praktikum yang diterima.
   useEffect(() => {
     const ids = practicumIdsKey ? practicumIdsKey.split('|') : [];
 
@@ -102,6 +109,7 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
       return;
     }
 
+    // Tahan render state awal sampai semua listener praktikum mengirim snapshot pertamanya agar daftar tidak berkedip parsial.
     const pendingFirstEmit = new Set(ids);
     const collected: Record<string, Session[]> = {};
 
@@ -132,6 +140,7 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
       )
     );
 
+    // Lepas seluruh listener Firestore saat daftar praktikum berubah atau komponen unmount untuk mencegah memory leak.
     return () => {
       unsubscribes.forEach((unsubscribe) => unsubscribe());
     };
@@ -142,12 +151,14 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
   const sessionsLoading = practicumIdsKey.length > 0 && !loadedSessions;
   const sessionsError = loadedSessions?.error ?? null;
 
+  // Langkah 3: Gabungkan seluruh sesi lintas praktikum menjadi satu daftar terurut kronologis.
   const sessions = useMemo(() => {
     const list: Session[] = [];
     Object.values(sessionsByPracticum).forEach((items) => list.push(...items));
     return list.sort(compareSessions);
   }, [sessionsByPracticum]);
 
+  // Langkah 4: Khusus Asisten, tutup otomatis sesi lewat tanggal di Firestore sesuai izin tulis pada Security Rules.
   useEffect(() => {
     if (role !== 'asisten' || sessions.length === 0) {
       return;
@@ -155,11 +166,13 @@ export function usePracticumFeed(role: UserRole, userId?: string) {
     void autoCloseOverdueSessions(sessions);
   }, [role, sessions]);
 
+  // Naikkan counter attempt untuk memaksa kedua useEffect memasang ulang listener Firestore setelah error jaringan.
   const retry = useCallback(() => {
     setPracticumAttempt((value) => value + 1);
     setSessionsAttempt((value) => value + 1);
   }, []);
 
+  // Pull-to-refresh memicu sinkronisasi ulang listener tanpa mengosongkan data yang sedang tampil di layar.
   const refresh = useCallback(() => {
     setRefreshing(true);
     setPracticumAttempt((value) => value + 1);

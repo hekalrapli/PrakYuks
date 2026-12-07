@@ -69,6 +69,7 @@ export function validatePracticumFormInput(input: PracticumFormInput): {
   const className = input.className.trim();
   const labId = input.labId?.trim() ?? '';
 
+  // Validasi identitas kelas praktikum (mata kuliah, nama praktikum, kelas) beserta batas panjang karakternya.
   if (!courseName) {
     errors.courseName = 'Mata kuliah wajib diisi.';
   } else if (courseName.length > 100) {
@@ -87,6 +88,7 @@ export function validatePracticumFormInput(input: PracticumFormInput): {
     errors.className = 'Kelas maksimal 30 karakter.';
   }
 
+  // Validasi toleransi keterlambatan (grace period): wajib bilangan bulat dalam rentang 0-120 menit.
   const grace = parseIntegerInput(input.gracePeriodMinutes);
   if (!input.gracePeriodMinutes.trim()) {
     errors.gracePeriodMinutes = 'Batasan keterlambatan wajib diisi.';
@@ -100,6 +102,7 @@ export function validatePracticumFormInput(input: PracticumFormInput): {
     errors.gracePeriodMinutes = `Batasan keterlambatan harus antara ${PRACTICUM_GRACE_PERIOD_MIN} sampai ${PRACTICUM_GRACE_PERIOD_MAX} menit.`;
   }
 
+  // Validasi nominal denda keterlambatan: wajib bilangan bulat >= 0 (nilai 0 menandakan kelas tanpa denda).
   const fine = parseIntegerInput(input.lateFineAmount);
   if (!input.lateFineAmount.trim()) {
     errors.lateFineAmount = 'Nominal denda wajib diisi (isi 0 jika tanpa denda).';
@@ -107,6 +110,7 @@ export function validatePracticumFormInput(input: PracticumFormInput): {
     errors.lateFineAmount = 'Nominal denda harus berupa bilangan bulat >= 0.';
   }
 
+  // Kembalikan parsed = null jika masih ada error validasi agar UI bisa menampilkan pesan per field.
   if (Object.keys(errors).length > 0 || grace === null || fine === null) {
     return { errors, parsed: null };
   }
@@ -125,6 +129,7 @@ export function validatePracticumFormInput(input: PracticumFormInput): {
 }
 
 function getFirstValidationError(errors: PracticumValidationErrors): string | undefined {
+  // Ambil pesan error pertama sesuai urutan tampilan field form saat melempar error di fungsi CRUD.
   return (
     errors.courseName ??
     errors.name ??
@@ -138,6 +143,7 @@ export function subscribeAllPracticums(
   onData: (practicums: Practicum[]) => void,
   onError?: (message: string) => void
 ): Unsubscribe {
+  // Bungkus listener dasar dari scheduleService dan urutkan kelas secara natural (mata kuliah -> nama -> nomor kelas).
   return subscribeAllPracticumsBase(
     (list) =>
       onData(
@@ -158,6 +164,7 @@ export function subscribePracticumById(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Dengarkan perubahan satu dokumen kelas praktikum secara real-time; kirim null bila dokumen sudah dihapus.
     return onSnapshot(
       doc(db, 'practicums', practicumId),
       (snapshot) => {
@@ -175,12 +182,14 @@ export async function createPracticumAslab(
   input: PracticumFormInput,
   options?: { managedByAslabId?: string }
 ): Promise<string> {
+  // Validasi identitas kelas, toleransi keterlambatan (gracePeriodMinutes), dan nominal denda sebelum menyimpan.
   const { errors, parsed } = validatePracticumFormInput(input);
   const firstError = getFirstValidationError(errors);
   if (firstError || !parsed) {
     throw new Error(firstError ?? 'Data lab praktikum tidak valid.');
   }
 
+  // Pastikan UID Aslab pembuat tersedia agar kepemilikan pengelolaan kelas tercatat jelas.
   const managedByAslabId =
     options?.managedByAslabId?.trim() || auth.currentUser?.uid || '';
   if (!managedByAslabId) {
@@ -188,6 +197,8 @@ export async function createPracticumAslab(
   }
 
   try {
+    // Simpan entitas kelas praktikum di koleksi 'practicums' (terpisah dari ruang fisik 'laboratorium', cukup simpan referensi labId)
+    // dengan daftar anggota studentIds & assistantIds awal kosong.
     const docRef = await addDoc(collection(db, 'practicums'), {
       courseName: parsed.courseName,
       name: parsed.name,
@@ -214,6 +225,7 @@ export async function updatePracticumAslab(
   input: PracticumFormInput,
   options?: { existing?: Practicum; managedByAslabId?: string }
 ): Promise<void> {
+  // Validasi ulang identitas kelas & kebijakan keterlambatan/denda sebelum memperbarui dokumen.
   const { errors, parsed } = validatePracticumFormInput(input);
   const firstError = getFirstValidationError(errors);
   if (firstError || !parsed) {
@@ -222,6 +234,7 @@ export async function updatePracticumAslab(
 
   try {
     const docRef = doc(db, 'practicums', practicumId);
+    // Pertahankan managedByAslabId dari dokumen lama agar penanggung jawab Aslab tidak hilang saat edit.
     let existing = options?.existing;
     if (!existing) {
       const snap = await getDoc(docRef);
@@ -239,6 +252,7 @@ export async function updatePracticumAslab(
       throw new Error('Sesi aslab tidak valid. Silakan masuk ulang.');
     }
 
+    // Gunakan updateDoc parsial agar array anggota (studentIds/assistantIds) yang sudah terdaftar tidak ikut terhapus.
     await updateDoc(docRef, {
       courseName: parsed.courseName,
       name: parsed.name,
@@ -255,6 +269,7 @@ export async function updatePracticumAslab(
 }
 
 export async function deletePracticumAslab(practicumId: string): Promise<void> {
+  // Delegasikan ke cascade delete agar seluruh subkoleksi (sessions, attendance, leaveRequests, dll.) ikut bersih tanpa data yatim (orphan).
   await deletePracticumCascade(practicumId);
 }
 
@@ -265,11 +280,13 @@ export async function resolveAssistantDisplayName(
   assistantIds: string[],
   knownNames?: Map<string, string>
 ): Promise<string> {
+  // Deduplikasi dan bersihkan daftar UID Asprak sebelum mencari nama tampilannya.
   const cleanIds = Array.from(new Set(assistantIds.map((id) => id.trim()).filter(Boolean)));
   if (cleanIds.length === 0) {
     return '';
   }
 
+  // Prioritaskan cache knownNames untuk hemat baca Firestore; jika belum ada baru baca dokumen users/{uid} secara paralel.
   const names = await Promise.all(
     cleanIds.map(async (uid) => {
       const cached = knownNames?.get(uid)?.trim();
@@ -286,6 +303,7 @@ export async function resolveAssistantDisplayName(
     })
   );
 
+  // Gabungkan nama Asprak yang valid menjadi label string terdenormalisasi untuk tampilan kartu/daftar kelas.
   return names.filter(Boolean).join(', ');
 }
 
@@ -300,6 +318,7 @@ export async function addPracticumMember(
   }
 
   try {
+    // Baca dokumen kelas praktikum terbaru untuk memastikan kelas ada dan mencegah penambahan anggota duplikat.
     const docRef = doc(db, 'practicums', practicumId);
     const snap = await getDoc(docRef);
     if (!snap.exists()) {
@@ -307,6 +326,7 @@ export async function addPracticumMember(
     }
 
     const practicum = mapPracticum(snap.id, snap.data());
+    // Cabang praktikan: tolak jika UID sudah terdaftar, lalu tambahkan ke array studentIds.
     if (kind === 'praktikan') {
       if (practicum.studentIds.includes(trimmedUid)) {
         throw new Error('Praktikan ini sudah terdaftar di lab praktikum tujuan.');
@@ -318,6 +338,8 @@ export async function addPracticumMember(
       return;
     }
 
+    // Cabang Asprak: cegah duplikasi pada assistantIds, sinkronkan assistantId utama (elemen pertama) demi kompatibilitas query lama,
+    // serta perbarui string denormalisasi assistantName.
     if (practicum.assistantIds.includes(trimmedUid)) {
       throw new Error('Asprak ini sudah ditugaskan di lab praktikum tujuan.');
     }
@@ -351,6 +373,7 @@ export async function removePracticumMember(
   }
 
   try {
+    // Pastikan dokumen kelas praktikum masih ada sebelum memodifikasi daftar anggotanya.
     const docRef = doc(db, 'practicums', practicumId);
     const snap = await getDoc(docRef);
     if (!snap.exists()) {
@@ -358,6 +381,7 @@ export async function removePracticumMember(
     }
 
     const practicum = mapPracticum(snap.id, snap.data());
+    // Cabang praktikan: pastikan UID memang terdaftar, lalu hapus dari array studentIds.
     if (kind === 'praktikan') {
       if (!practicum.studentIds.includes(trimmedUid)) {
         throw new Error('Praktikan ini sudah tidak terdaftar di lab praktikum tersebut.');
@@ -369,6 +393,7 @@ export async function removePracticumMember(
       return;
     }
 
+    // Cabang Asprak: hapus UID dari assistantIds, geser assistantId utama ke elemen pertama tersisa (atau ''), lalu susun ulang assistantName.
     if (!practicum.assistantIds.includes(trimmedUid)) {
       throw new Error('Asprak ini sudah tidak bertugas di lab praktikum tersebut.');
     }

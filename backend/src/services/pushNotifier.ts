@@ -15,11 +15,13 @@ const EXPO_PUSH_TOKEN_REGEX = /^ExponentPushToken\[.+\]$/;
 const PUSH_TIMEOUT_MS = 10_000;
 
 export function formatRupiah(amount: number): string {
+  // Sanitasi nominal non-negatif lalu format dengan pemisah ribuan titik khas Indonesia.
   const safe = Math.max(0, Math.trunc(Number.isFinite(amount) ? amount : 0));
   return `Rp ${safe.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
 }
 
 function isValidExpoPushToken(value: unknown): value is string {
+  // Pastikan token mengikuti format `ExponentPushToken[...]` dengan panjang 20–120 karakter.
   return (
     typeof value === 'string' &&
     value.length >= 20 &&
@@ -39,6 +41,7 @@ interface ExpoPushPayload {
 }
 
 async function collectTokensForUids(uids: string[]): Promise<string[]> {
+  // Deduplikasi UID penerima agar pembacaan dokumen `users/{uid}` di Firestore Admin tidak berulang.
   const uniqueUids = Array.from(
     new Set(uids.map((uid) => uid.trim()).filter(Boolean))
   );
@@ -46,11 +49,13 @@ async function collectTokensForUids(uids: string[]): Promise<string[]> {
     return [];
   }
 
+  // Ambil dokumen user secara paralel dengan `allSettled` supaya satu kegagalan tidak membatalkan penerima lain.
   const db = getAdminDb();
   const snaps = await Promise.allSettled(
     uniqueUids.map((uid) => db.collection('users').doc(uid).get())
   );
 
+  // Kumpulkan seluruh token valid dari `fcm_tokens` ke dalam Set agar perangkat bersama tidak menerima push ganda.
   const tokens = new Set<string>();
   snaps.forEach((result) => {
     if (result.status !== 'fulfilled' || !result.value.exists) {
@@ -87,6 +92,7 @@ async function resolveAslabRecipientUids(params: {
   let resolvedLabId = params.labId?.trim() ?? '';
   let candidateAslabId = '';
 
+  // Tahap 1: Cari `managedByAslabId` (atau fallback `labId`) dari dokumen praktikum terkait denda.
   if (params.practicumId?.trim()) {
     const pracSnap = await db
       .collection('practicums')
@@ -114,6 +120,7 @@ async function resolveAslabRecipientUids(params: {
     }
   }
 
+  // Tahap 2: Bila praktikum tidak mencantumkan Aslab, telusuri pemilik lab pada `laboratorium/{labId}`.
   if (!candidateAslabId && resolvedLabId) {
     const labSnap = await db
       .collection('laboratorium')
@@ -126,6 +133,7 @@ async function resolveAslabRecipientUids(params: {
     }
   }
 
+  // Tahap 3: Validasi bahwa kandidat benar ber-role `aslab` dan memiliki token aktif sebelum dipilih tunggal.
   if (candidateAslabId && candidateAslabId !== excludeUid) {
     const userSnap = await db
       .collection('users')
@@ -141,6 +149,7 @@ async function resolveAslabRecipientUids(params: {
     }
   }
 
+  // Tahap 4 (fallback): Kirim ke seluruh akun ber-role `aslab` agar laporan pembayaran tidak terlewat.
   const allAslabsSnap = await db
     .collection('users')
     .where('role', '==', 'aslab')
@@ -163,6 +172,7 @@ async function sendSingleExpoBatch(
   messages: ExpoPushPayload[],
   label: string
 ): Promise<boolean> {
+  // Batasi panggilan HTTP ke Expo Push API maksimal 10 detik agar webhook Midtrans tidak ikut tertahan.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PUSH_TIMEOUT_MS);
 
@@ -177,6 +187,7 @@ async function sendSingleExpoBatch(
       signal: controller.signal,
     });
 
+    // Kembalikan false pada status non-2xx agar pemanggil bisa memicu retry per-pesan.
     if (!response.ok) {
       const errorText = await response.text().catch(() => '');
       console.warn(
@@ -205,6 +216,7 @@ async function postExpoPushMessages(
     return;
   }
 
+  // Kirim serempak dalam satu batch terlebih dahulu; bila ditolak (>1 pesan), pecah dan retry satu per satu.
   const ok = await sendSingleExpoBatch(messages, label);
   if (!ok && messages.length > 1) {
     await Promise.allSettled(
@@ -233,12 +245,14 @@ export async function sendPaymentResultNotification(params: {
   amount: number;
 }): Promise<void> {
   try {
+    // Siapkan jenis event, nama praktikum/praktikan, dan format Rupiah untuk isi pesan notifikasi.
     const isSuccess = params.status === 'success';
     const type = isSuccess ? 'payment_success' : 'payment_failed';
     const practicumName = params.practicumName.trim() || 'Praktikum';
     const praktikanName = params.praktikanName?.trim() || 'Praktikan';
     const amountText = formatRupiah(params.amount);
 
+    // Kumpulkan token Praktikan sekaligus tentukan UID Aslab pengelola secara paralel, lalu ambil token Aslab.
     const [praktikanTokens, aslabUids] = await Promise.all([
       collectTokensForUids([params.praktikanId]),
       resolveAslabRecipientUids({
@@ -250,6 +264,7 @@ export async function sendPaymentResultNotification(params: {
 
     const aslabTokens = await collectTokensForUids(aslabUids);
 
+    // Susun judul, isi pesan, dan payload deep-link terpisah antara sudut pandang Praktikan vs Aslab.
     const praktikanTitle = isSuccess
       ? 'Pembayaran Denda Berhasil'
       : 'Pembayaran Denda Belum Berhasil';
@@ -276,6 +291,7 @@ export async function sendPaymentResultNotification(params: {
       roleTarget: 'aslab',
     };
 
+    // Bentuk array pesan Expo Push terpisah untuk masing-masing kelompok perangkat Praktikan dan Aslab.
     const praktikanMessages: ExpoPushPayload[] = praktikanTokens.map((to) => ({
       to,
       title: praktikanTitle,
@@ -296,6 +312,7 @@ export async function sendPaymentResultNotification(params: {
       data: aslabData,
     }));
 
+    // Siapkan penulisan salinan kotak masuk ke `users/{uid}/notifications` (Firestore Admin) untuk Praktikan dan tiap Aslab.
     const db = getAdminDb();
     const inboxWrites: Promise<unknown>[] = [];
     if (params.praktikanId.trim()) {
@@ -333,6 +350,7 @@ export async function sendPaymentResultNotification(params: {
       }
     );
 
+    // Jalankan simpan kotak masuk dan pengiriman push Praktikan/Aslab secara paralel dan terisolasi lewat `allSettled`.
     await Promise.allSettled([
       ...inboxWrites,
       postExpoPushMessages(praktikanMessages, `praktikan:${params.orderId}`),

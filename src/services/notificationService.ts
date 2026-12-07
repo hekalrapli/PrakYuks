@@ -111,6 +111,7 @@ export interface PushRegistrationResult {
  * panjang 20–120 karakter).
  */
 export function isValidExpoPushToken(token: unknown): token is string {
+  // Validasi tipe, panjang 20–120 karakter, dan pola `ExponentPushToken[...]` agar sesuai aturan Firestore.
   return (
     typeof token === 'string' &&
     token.length >= MIN_EXPO_PUSH_TOKEN_LENGTH &&
@@ -124,11 +125,14 @@ export function isValidExpoPushToken(token: unknown): token is string {
  * agar tetap menampilkan banner sistem dan memutar suara notifikasi.
  */
 export function configureForegroundNotificationHandler(): void {
+  // Lewati bila handler sudah terpasang (idempoten) atau berjalan di platform web.
   if (handlerConfigured || Platform.OS === 'web') {
     return;
   }
 
   try {
+    // Tampilkan banner & suara di foreground, namun matikan daftar tray/badge otomatis
+    // agar kotak masuk dan angka badge tetap dikendalikan penuh oleh aplikasi.
     setNotificationHandler({
       handleNotification: async () => ({
         shouldShowBanner: true,
@@ -148,11 +152,13 @@ export function configureForegroundNotificationHandler(): void {
  * notifikasi dan sebelum mengambil push token.
  */
 export async function ensureAndroidNotificationChannel(): Promise<void> {
+  // Notification channel hanya berlaku di Android; lewati di iOS/web.
   if (Platform.OS !== 'android') {
     return;
   }
 
   try {
+    // Daftarkan channel `default` berprioritas MAX agar notifikasi muncul sebagai heads-up banner dengan getar.
     await setNotificationChannelAsync(DEFAULT_NOTIFICATION_CHANNEL_ID, {
       name: 'Notifikasi Praktikum',
       importance: AndroidImportance.MAX,
@@ -177,17 +183,21 @@ export async function requestNotificationPermission(): Promise<{
   }
 
   try {
+    // Pastikan channel Android sudah dibuat terlebih dahulu sebelum cek/minta izin (syarat Android 13+).
     await ensureAndroidNotificationChannel();
 
+    // Cek status izin saat ini agar tidak memunculkan dialog OS bila sudah diizinkan.
     const current = await getPermissionsAsync();
     if (current.granted || current.status === 'granted') {
       return { granted: true, status: 'granted' };
     }
 
+    // Jika pengguna memilih menolak permanen, hentikan tanpa memicu dialog ulang.
     if (current.canAskAgain === false) {
       return { granted: false, status: current.status ?? 'denied' };
     }
 
+    // Minta izin runtime ke OS dan kembalikan status ternormalisasi.
     const requested = await requestPermissionsAsync();
     const granted = requested.granted || requested.status === 'granted';
     return { granted, status: requested.status ?? (granted ? 'granted' : 'denied') };
@@ -197,6 +207,7 @@ export async function requestNotificationPermission(): Promise<{
 }
 
 function resolveEasProjectId(): string | undefined {
+  // Prioritaskan projectId dari konfigurasi EAS build, lalu fallback ke app.json extra dan konstanta cadangan.
   const fromEasConfig = Constants.easConfig?.projectId;
   if (typeof fromEasConfig === 'string' && fromEasConfig.trim().length > 0) {
     return fromEasConfig.trim();
@@ -219,6 +230,7 @@ function resolveEasProjectId(): string | undefined {
  * Expo Go, atau sebelum `google-services.json` dipasang di development build.
  */
 export async function fetchExpoPushToken(): Promise<string | null> {
+  // Web dan iOS Simulator tidak dapat menerbitkan token push native.
   if (Platform.OS === 'web') {
     return null;
   }
@@ -227,6 +239,7 @@ export async function fetchExpoPushToken(): Promise<string | null> {
   }
 
   try {
+    // Siapkan channel Android & EAS projectId, lalu minta Expo Push Token dan validasi formatnya.
     await ensureAndroidNotificationChannel();
     const projectId = resolveEasProjectId();
     const response = await getExpoPushTokenAsync({ projectId });
@@ -250,6 +263,7 @@ export async function saveUserPushToken(
   token: string,
   previousToken?: string | null
 ): Promise<void> {
+  // Cegah race condition: batalkan penyimpanan bila sedang logout, user berganti, atau token tidak valid.
   if (!uid || isUnregistering || activeUserId !== uid || !isValidExpoPushToken(token)) {
     return;
   }
@@ -257,11 +271,13 @@ export async function saveUserPushToken(
   const userRef = doc(db, 'users', uid);
 
   try {
+    // Baca daftar fcm_tokens saat ini dan cek ulang sesi aktif setelah operasi async selesai.
     const snap = await getDoc(userRef);
     if (!snap.exists() || isUnregistering || activeUserId !== uid) {
       return;
     }
 
+    // Saring hanya token valid agar entri rusak/usang tidak ikut dipertahankan.
     const rawTokens = snap.data()?.fcm_tokens;
     const existingTokens = Array.isArray(rawTokens)
       ? rawTokens.filter(isValidExpoPushToken)
@@ -272,10 +288,12 @@ export async function saveUserPushToken(
       previousToken && existingTokens.includes(previousToken)
     );
 
+    // Lewati write ke Firestore bila token sudah terdaftar, tidak ada rotasi, dan masih dalam batas maks 5.
     if (alreadyRegistered && !hasPrevious && existingTokens.length <= MAX_FCM_TOKENS_PER_USER) {
       return;
     }
 
+    // Jalur cepat: cukup tambahkan dengan arrayUnion jika kuota (< 5) masih tersedia dan tidak perlu mengganti token lama.
     if (
       !hasPrevious &&
       !alreadyRegistered &&
@@ -287,6 +305,7 @@ export async function saveUserPushToken(
       return;
     }
 
+    // Jalur rotasi/pembatasan: hapus token lama & duplikat, sisakan maks 4 token terbaru lalu tambah token aktif (total maks 5).
     const filtered = existingTokens.filter(
       (item) => item !== token && item !== previousToken
     );
@@ -317,6 +336,7 @@ export async function saveUserPushToken(
 async function performUserPushRegistration(
   uid: string
 ): Promise<PushRegistrationResult> {
+  // Siapkan foreground handler lalu minta izin OS; hentikan bila ditolak atau pengguna keburu logout.
   configureForegroundNotificationHandler();
 
   const permission = await requestNotificationPermission();
@@ -331,6 +351,7 @@ async function performUserPushRegistration(
     };
   }
 
+  // Ambil Expo Push Token dari perangkat fisik; bila gagal/tidak tersedia, akhiri tanpa crash.
   const token = await fetchExpoPushToken();
   if (!token || isUnregistering || activeUserId !== uid) {
     console.warn(
@@ -343,6 +364,7 @@ async function performUserPushRegistration(
     };
   }
 
+  // Ambil token perangkat sebelumnya dari memori/AsyncStorage agar rotasi token mengganti entri lama di Firestore.
   const previousToken =
     activePushToken ??
     (await AsyncStorage.getItem(STORED_PUSH_TOKEN_KEY).catch(() => null));
@@ -350,6 +372,7 @@ async function performUserPushRegistration(
     return { granted: false, token: null, reason: 'cancelled' };
   }
 
+  // Simpan token aktif ke cache lokal dan sinkronkan ke dokumen `users/{uid}.fcm_tokens`.
   activePushToken = token;
   await AsyncStorage.setItem(STORED_PUSH_TOKEN_KEY, token).catch(() => undefined);
   await saveUserPushToken(uid, token, previousToken);
@@ -369,9 +392,11 @@ export async function registerUserPushNotifications(
     return { granted: false, token: null, reason: 'missing-uid' };
   }
 
+  // Reset status logout dan kunci sesi registrasi ke UID pengguna yang baru login.
   isUnregistering = false;
   activeUserId = uid;
 
+  // Simpan promise berjalan agar proses logout bisa menunggu registrasi selesai sebelum menghapus token.
   const task = performUserPushRegistration(uid);
   pendingRegistrationPromise = task;
   try {
@@ -392,11 +417,13 @@ export function subscribePushTokenRefresh(uid: string): () => void {
     return () => {};
   }
 
+  // Putus listener refresh sebelumnya agar tidak ada langganan ganda saat berganti akun.
   activeRefreshSubscription?.remove();
   activeRefreshSubscription = null;
 
   try {
     const subscription = addPushTokenListener(async (event) => {
+      // Abaikan event jika pengguna sudah logout/berganti atau OS mengirim token native yang identik.
       if (isUnregistering || activeUserId !== uid) {
         return;
       }
@@ -412,6 +439,7 @@ export function subscribePushTokenRefresh(uid: string): () => void {
         return;
       }
 
+      // Gunakan token Expo langsung bila valid, atau tukar token native terbaru ke Expo Push Token.
       const candidate = isValidExpoPushToken(rawData)
         ? rawData
         : await fetchExpoPushToken();
@@ -425,6 +453,7 @@ export function subscribePushTokenRefresh(uid: string): () => void {
         return;
       }
 
+      // Perbarui cache lokal dan ganti token lama di `users/{uid}.fcm_tokens`.
       const previous =
         activePushToken ??
         (await AsyncStorage.getItem(STORED_PUSH_TOKEN_KEY).catch(() => null));
@@ -453,6 +482,7 @@ export function subscribePushTokenRefresh(uid: string): () => void {
  * menggunakan `arrayRemove` sebelum `signOut(auth)` dijalankan.
  */
 export async function unregisterUserPushToken(uid?: string): Promise<void> {
+  // Tandai proses logout segera dan lepas listener refresh agar tidak ada penulisan token susulan.
   const targetUid = uid ?? activeUserId;
   isUnregistering = true;
   activeUserId = null;
@@ -460,6 +490,7 @@ export async function unregisterUserPushToken(uid?: string): Promise<void> {
   activeRefreshSubscription?.remove();
   activeRefreshSubscription = null;
 
+  // Tunggu registrasi token yang sedang berjalan (jika ada) agar token tidak tertulis ulang setelah dihapus.
   if (pendingRegistrationPromise) {
     await pendingRegistrationPromise.catch(() => undefined);
     pendingRegistrationPromise = null;
@@ -474,6 +505,7 @@ export async function unregisterUserPushToken(uid?: string): Promise<void> {
     return;
   }
 
+  // Cari token yang harus dihapus secara berurutan: memori -> AsyncStorage -> ambil ulang dari Expo.
   if (!tokenToRemove) {
     tokenToRemove = await AsyncStorage.getItem(STORED_PUSH_TOKEN_KEY).catch(
       () => null
@@ -483,6 +515,7 @@ export async function unregisterUserPushToken(uid?: string): Promise<void> {
     tokenToRemove = await fetchExpoPushToken();
   }
 
+  // Bersihkan cache token lokal dan hapus semua notifikasi akun lama di tray OS.
   await AsyncStorage.removeItem(STORED_PUSH_TOKEN_KEY).catch(() => undefined);
   await dismissAllPresentedNotifications();
 
@@ -492,6 +525,7 @@ export async function unregisterUserPushToken(uid?: string): Promise<void> {
   }
 
   try {
+    // Hapus hanya token perangkat ini dari Firestore agar perangkat lain milik user tetap menerima push.
     await updateDoc(doc(db, 'users', targetUid), {
       fcm_tokens: arrayRemove(tokenToRemove),
     });
@@ -510,6 +544,7 @@ function parseTargetPayload(raw: unknown): NotificationTargetPayload {
     return {};
   }
 
+  // Normalisasi key target dari format camelCase maupun snake_case agar deep link konsisten lintas sumber push.
   const record = raw as Record<string, unknown>;
   return {
     sessionId:
@@ -544,6 +579,7 @@ function normalizeNotificationText(value: unknown): string {
   if (typeof value !== 'string') {
     return '';
   }
+  // Seragamkan spasi & huruf kecil agar pencocokan teks tray OS vs kotak masuk lebih toleran.
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
@@ -551,6 +587,7 @@ function isBodyTextMatch(presented: string, target: string): boolean {
   if (!presented || !target) {
     return false;
   }
+  // Cocokkan teks penuh terlebih dahulu sebelum fallback ke pencocokan awalan.
   if (presented === target) {
     return true;
   }
@@ -579,9 +616,11 @@ export function isNotificationTargetMatch(
   a: NotificationTargetPayload,
   b: NotificationTargetPayload
 ): boolean {
+  // Pastikan kedua sisi membawa identitas target terstruktur sebelum dibandingkan.
   if (!hasStructuredTargetData(a) || !hasStructuredTargetData(b)) {
     return false;
   }
+  // Prioritaskan kecocokan identitas paling spesifik: orderId (pembayaran), fineId (denda), lalu sessionId.
   if (a.orderId && b.orderId) {
     return a.orderId === b.orderId && (!a.type || !b.type || a.type === b.type);
   }
@@ -615,6 +654,8 @@ interface PresentedNotificationRecord {
 function extractPresentedRecord(
   notification: Notification
 ): PresentedNotificationRecord {
+  // Ekstrak konten standar Expo sekaligus extras bawaan Android (`android.title`, `android.text`, `android.bigText`)
+  // karena notifikasi FCM background pada Android 11 sering tidak mengisi field `content.data` lengkap.
   const identifier = notification.request.identifier ?? '';
   const content = notification.request.content;
   const rawData =
@@ -633,6 +674,8 @@ function extractPresentedRecord(
   );
   const data = parseTargetPayload(content.data);
 
+  // Deteksi baris ringkasan grup bawaan OS (`ranker_group`, `expo-group-summary`, atau baris kosong)
+  // agar dipisahkan dari notifikasi nyata saat menghitung sisa tray.
   const lowerId = identifier.toLowerCase();
   const isSystemSummary =
     lowerId.includes('ranker_group') ||
@@ -654,12 +697,14 @@ function matchesDismissCriteria(
   record: PresentedNotificationRecord,
   criteria: DismissNotificationMatchCriteria
 ): boolean {
+  // Tahap 1 & 2: cocokkan berdasarkan identifier OS eksak atau payload target terstruktur.
   if (criteria.identifier && record.identifier === criteria.identifier) {
     return true;
   }
   if (criteria.data && isNotificationTargetMatch(record.data, criteria.data)) {
     return true;
   }
+  // Tahap 3 (fallback Android 11 FCM background): cocokkan judul dan teks isi/bigText yang dinormalisasi.
   const targetTitle = normalizeNotificationText(criteria.title);
   const targetBody = normalizeNotificationText(criteria.body);
   if (targetTitle && record.title === targetTitle) {
@@ -684,6 +729,7 @@ export async function syncAppBadgeCount(unreadCount: number): Promise<void> {
     return;
   }
 
+  // Normalisasi angka ke bilangan bulat >= 0 dan lewati panggilan native bila nilainya belum berubah.
   const normalized = Math.max(0, Math.trunc(Number.isFinite(unreadCount) ? unreadCount : 0));
   if (lastSyncedBadgeCount === normalized) {
     return;
@@ -706,11 +752,13 @@ export async function dismissAllPresentedNotifications(): Promise<void> {
     return;
   }
 
+  // Gabungkan pemanggilan paralel agar tidak memanggil native clear berulang bersamaan.
   if (pendingDismissAllPromise) {
     await pendingDismissAllPromise;
     return;
   }
 
+  // Hapus seluruh notifikasi tray termasuk ringkasan grup OS, lalu paksa reset badge ke 0.
   const task = (async () => {
     try {
       await dismissAllNotificationsAsync();
@@ -747,6 +795,8 @@ export async function dismissPresentedNotificationsMatching(
     return;
   }
 
+  // Jalur cepat: bila sisa belum dibaca di kotak masuk sudah 0, bersihkan seluruh tray sekaligus
+  // agar grup ringkasan otomatis Android 11 / Samsung One UI tidak tertinggal.
   if (
     options?.remainingUnreadCount !== undefined &&
     options.remainingUnreadCount <= 0
@@ -756,16 +806,19 @@ export async function dismissPresentedNotificationsMatching(
   }
 
   try {
+    // Jika identifier OS diketahui (mis. dari tap langsung), hapus item tersebut terlebih dahulu.
     if (criteria.identifier) {
       await dismissNotificationAsync(criteria.identifier).catch(() => undefined);
     }
 
+    // Baca seluruh notifikasi aktif di tray OS lalu pisahkan notifikasi nyata dari ringkasan grup sistem.
     const presented = await getPresentedNotificationsAsync().catch(
       () => [] as Notification[]
     );
     const records = presented.map(extractPresentedRecord);
     const realRecords = records.filter((item) => !item.isSystemSummary);
 
+    // Kumpulkan seluruh ID notifikasi nyata yang cocok dengan payload atau teks notifikasi yang dibaca.
     const matchedIds = Array.from(
       new Set(
         realRecords
@@ -781,6 +834,7 @@ export async function dismissPresentedNotificationsMatching(
       );
     }
 
+    // Hitung sisa notifikasi nyata di tray setelah penghapusan parsial dilakukan.
     const matchedSet = new Set(matchedIds);
     const remainingRealCount = realRecords.filter(
       (item) => !matchedSet.has(item.identifier)
@@ -792,6 +846,7 @@ export async function dismissPresentedNotificationsMatching(
       await dismissAllNotificationsAsync().catch(() => undefined);
     }
 
+    // Sinkronkan angka badge ikon aplikasi sesuai sisa belum dibaca atau 0 bila tray sudah kosong.
     if (options?.remainingUnreadCount !== undefined) {
       await syncAppBadgeCount(options.remainingUnreadCount);
     } else if (records.length > 0 && remainingRealCount === 0) {
@@ -803,6 +858,7 @@ export async function dismissPresentedNotificationsMatching(
 }
 
 function buildTappedPayload(notification: Notification): TappedNotificationPayload {
+  // Baca judul, isi, dan payload deep link dengan fallback ke extras Android untuk notifikasi background FCM.
   const content = notification.request.content;
   const rawData =
     content.data && typeof content.data === 'object'
@@ -823,6 +879,7 @@ function buildTappedPayload(notification: Notification): TappedNotificationPaylo
         : typeof rawData['android.text'] === 'string'
           ? rawData['android.text'].trim()
           : '';
+  // Buat ID deterministik cadangan bila OS tidak menyertakan identifier unik untuk deduplikasi tap.
   const rawId = notification.request.identifier?.trim();
   const fallbackId = `${data.type ?? 'notif'}:${data.orderId ?? data.fineId ?? data.sessionId ?? title}:${notification.date ?? 0}`;
 
@@ -852,9 +909,11 @@ export function subscribeForegroundNotifications(
     return () => {};
   }
 
+  // Pastikan konfigurasi foreground aktif sebelum mendaftarkan listener penerima notifikasi.
   configureForegroundNotificationHandler();
 
   try {
+    // Teruskan notifikasi yang tiba saat aplikasi terbuka ke callback UI (toast/banner in-app).
     const subscription = addNotificationReceivedListener(
       (notification) => {
         const content = notification.request.content;
@@ -889,6 +948,7 @@ export function subscribeNotificationResponses(
 
   let active = true;
 
+  // Handler terpusat saat notifikasi diketuk: bersihkan tray OS, hapus cache respons terakhir, lalu picu deep link.
   const handleResponse = (
     notification: Notification,
     shouldClearLastResponse: boolean
@@ -907,6 +967,7 @@ export function subscribeNotificationResponses(
     onTap(payload);
   };
 
+  // Skenario cold start: tangkap notifikasi yang memicu pembukaan aplikasi dari kondisi tertutup penuh.
   try {
     const lastResponse = getLastNotificationResponse();
     if (lastResponse) {
@@ -916,6 +977,7 @@ export function subscribeNotificationResponses(
     // Abaikan bila getLastNotificationResponse tidak tersedia di runtime saat ini.
   }
 
+  // Skenario warm/background: dengarkan ketukan notifikasi secara real-time selama listener aktif.
   try {
     const subscription = addNotificationResponseReceivedListener(
       (response) => {

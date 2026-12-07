@@ -49,6 +49,7 @@ export interface AppNotificationItem {
 }
 
 function truncateText(text: string, maxLength: number): string {
+  // Potong teks yang melebihi batas karakter dengan elipsis agar dokumen Firestore tetap ringkas.
   const trimmed = text.trim();
   if (trimmed.length <= maxLength) {
     return trimmed;
@@ -60,6 +61,7 @@ function parseDataRecord(raw: unknown): NotificationTargetPayload {
   if (!raw || typeof raw !== 'object') {
     return {};
   }
+  // Ambil hanya field target deep-link bertipe string yang dikenal agar struktur payload aman.
   const rec = raw as Record<string, unknown>;
   return {
     type: typeof rec.type === 'string' ? rec.type : undefined,
@@ -71,6 +73,7 @@ function parseDataRecord(raw: unknown): NotificationTargetPayload {
 }
 
 function mapNotificationDoc(id: string, data: DocumentData): AppNotificationItem {
+  // Konversi dokumen mentah Firestore menjadi model `AppNotificationItem` dengan nilai cadangan aman.
   const parsedData = parseDataRecord(data.data);
   const type =
     typeof data.type === 'string' && data.type.trim()
@@ -100,6 +103,7 @@ export async function persistInboxNotifications(params: {
   body: string;
   data: Record<string, string>;
 }): Promise<void> {
+  // Deduplikasi UID penerima agar tiap pengguna hanya mendapat satu dokumen kotak masuk per event.
   const uniqueUids = Array.from(
     new Set(params.recipientUids.map((uid) => uid.trim()).filter(Boolean))
   );
@@ -107,10 +111,12 @@ export async function persistInboxNotifications(params: {
     return;
   }
 
+  // Sanitasi dan batasi panjang teks tipe, judul, serta isi sebelum ditulis ke Firestore.
   const safeType = truncateText(params.type || 'general', 50) || 'general';
   const safeTitle = truncateText(params.title || 'Notifikasi', MAX_TITLE_LENGTH) || 'Notifikasi';
   const safeBody = truncateText(params.body || safeTitle, MAX_BODY_LENGTH) || safeTitle;
 
+  // Tulis salinan kotak masuk ke subkoleksi `users/{uid}/notifications` tiap penerima secara paralel.
   const results = await Promise.allSettled(
     uniqueUids.map((uid) =>
       addDoc(collection(db, 'users', uid, 'notifications'), {
@@ -124,6 +130,7 @@ export async function persistInboxNotifications(params: {
     )
   );
 
+  // Catat kegagalan parsial di console tanpa melempar error agar aksi utama tetap berjalan.
   results.forEach((result, index) => {
     if (result.status === 'rejected') {
       console.warn(
@@ -143,11 +150,13 @@ export function subscribeUserNotifications(
   onError?: (message: string) => void
 ): Unsubscribe {
   try {
+    // Susun query real-time untuk 50 notifikasi terbaru milik user (urut descending berdasarkan waktu).
     const q = query(
       collection(db, 'users', uid, 'notifications'),
       orderBy('createdAt', 'desc'),
       limit(MAX_INBOX_ITEMS)
     );
+    // Pasang snapshot listener agar perubahan status baca dan notifikasi baru langsung memperbarui UI.
     return onSnapshot(
       q,
       (snapshot) => {
@@ -169,6 +178,7 @@ export async function markNotificationAsRead(
   notificationId: string
 ): Promise<void> {
   try {
+    // Tandai satu dokumen kotak masuk sebagai sudah dibaca; abaikan error ringan agar navigasi tetap lancar.
     await updateDoc(doc(db, 'users', uid, 'notifications', notificationId), {
       read: true,
     });
@@ -181,6 +191,7 @@ export async function markAllNotificationsAsRead(
   uid: string,
   notificationIds: string[]
 ): Promise<void> {
+  // Deduplikasi ID lalu gabungkan seluruh pembaruan `read: true` dalam satu writeBatch atomik.
   const uniqueIds = Array.from(new Set(notificationIds.filter(Boolean)));
   if (uniqueIds.length === 0) {
     return;
@@ -220,6 +231,7 @@ export async function markMatchingInboxNotificationsAsRead(
   }
 
   try {
+    // Ambil daftar notifikasi kotak masuk yang masih berstatus `read: false`; kembalikan 0 bila sudah kosong.
     const unreadQuery = query(
       collection(db, 'users', uid, 'notifications'),
       where('read', '==', false),
@@ -233,6 +245,7 @@ export async function markMatchingInboxNotificationsAsRead(
     const targetTitle = normalizeInboxText(criteria.title);
     const targetBody = normalizeInboxText(criteria.body);
 
+    // Cocokkan dokumen belum dibaca lewat payload terstruktur atau kesamaan judul/isi teks dari tap notifikasi OS.
     const matchedIds: string[] = [];
     snapshot.docs.forEach((docSnap) => {
       const item = mapNotificationDoc(docSnap.id, docSnap.data());
@@ -252,6 +265,7 @@ export async function markMatchingInboxNotificationsAsRead(
       return snapshot.size;
     }
 
+    // Tandai seluruh dokumen yang cocok sebagai terbaca sekaligus dan kembalikan sisa belum dibaca untuk sinkronisasi badge/tray.
     const batch = writeBatch(db);
     matchedIds.forEach((id) => {
       batch.update(doc(db, 'users', uid, 'notifications', id), { read: true });
@@ -269,6 +283,7 @@ export async function deleteUserNotification(
   notificationId: string
 ): Promise<void> {
   try {
+    // Hapus permanen satu dokumen notifikasi dari subkoleksi kotak masuk pengguna.
     await deleteDoc(doc(db, 'users', uid, 'notifications', notificationId));
   } catch (error) {
     throw new Error(getHumanReadableErrorMessage(error));
@@ -294,6 +309,7 @@ export function formatNotificationTime(
   ts: FirestoreTimestamp | undefined,
   now = new Date()
 ): string {
+  // Hitung selisih waktu dari sekarang untuk menampilkan label relatif (< 1 menit / < 1 jam).
   const ms = timestampToEpochMs(ts);
   if (ms <= 0) {
     return 'Baru saja';
@@ -308,6 +324,7 @@ export function formatNotificationTime(
     return `${mins} mnt lalu`;
   }
 
+  // Bandingkan batas tengah malam kalender untuk membedakan format `Hari ini`, `Kemarin`, atau tanggal lengkap WIB.
   const date = new Date(ms);
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
